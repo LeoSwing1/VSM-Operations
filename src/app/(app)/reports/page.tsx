@@ -1,4 +1,5 @@
 import { can, canAny, requireContext } from "@/lib/auth";
+import { PeoplePicker } from "@/components/people-picker";
 import { supabaseServer } from "@/lib/supabase/server";
 import { Badge, Card, Empty, Field, Flash, PageHeader, TableWrap, Tabs } from "@/components/ui";
 import { fmtDate, fmtDateTime, localDate, monthBounds, shiftMonth } from "@/lib/engines/time";
@@ -185,19 +186,18 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
               <Field label="Hour (IST)">
                 <input name="hour_local" type="number" min={0} max={23} defaultValue={9} className="input" />
               </Field>
-              <Field label="Recipients" className="sm:col-span-3">
-                <select name="recipients" multiple size={5} className="input" required>
-                  {(people ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.full_name}
-                      {p.designation ? ` · ${p.designation}` : ""}
-                    </option>
-                  ))}
-                </select>
+              <div className="sm:col-span-3">
+                <span className="label">Recipients</span>
+                <PeoplePicker
+                  name="recipients"
+                  required
+                  label="recipients"
+                  people={(people ?? []).map((p) => ({ id: p.id, full_name: p.full_name, hint: p.designation }))}
+                />
                 <span className="mt-1 block text-xs text-muted">
-                  Ctrl/Cmd-click for several. People without access to the report are skipped automatically.
+                  People without access to the report are skipped automatically.
                 </span>
-              </Field>
+              </div>
               <div className="flex items-end">
                 <button className="btn">Save schedule</button>
               </div>

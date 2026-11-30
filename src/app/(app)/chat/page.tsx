@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PeoplePicker } from "@/components/people-picker";
 import { requirePerm } from "@/lib/auth";
 import { supabaseServer } from "@/lib/supabase/server";
 import { Badge, Empty, Field, Flash, PageHeader } from "@/components/ui";
@@ -196,17 +197,14 @@ export default async function ChatHome({ searchParams }: { searchParams: Promise
                   <form action={createChatChannel} className="mt-3 space-y-2">
                     <input name="name" required maxLength={100} className="input" placeholder="e.g. SEO delivery team" />
                     <input name="description" maxLength={500} className="input" placeholder="Purpose of this group" />
-                    <label className="label">
-                      Add members
-                      <select name="members" multiple size={5} className="input mt-1">
-                        {(directory ?? []).map((e: any) => (
-                          <option key={e.id} value={e.id}>
-                            {e.full_name} · {e.department_name ?? "No department"}
-                          </option>
-                        ))}
-                      </select>
-                      <span className="mt-1 block text-[10px] text-muted">Use Ctrl/Cmd to select multiple people.</span>
-                    </label>
+                    <div>
+                      <span className="label">Add members</span>
+                      <PeoplePicker
+                        name="members"
+                        label="people"
+                        people={(directory ?? []).map((e: any) => ({ id: e.id, full_name: e.full_name, hint: e.department_name }))}
+                      />
+                    </div>
                     <button className="btn-ghost w-full">Create private group</button>
                   </form>
                 </details>

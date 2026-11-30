@@ -1,6 +1,7 @@
 import { requireContext, canAny } from "@/lib/auth";
 import { supabaseServer } from "@/lib/supabase/server";
 import { Badge, Card, Empty, Field, Flash, PageHeader } from "@/components/ui";
+import { EventAudience } from "./event-audience";
 import { createCalendarEvent, respondToEvent } from "./actions";
 import { fmtDateTime, localDate, zonedInstant } from "@/lib/engines/time";
 export const metadata = { title: "Calendar" };
@@ -24,6 +25,7 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
     rangeEnd = view === "month" ? plus(startWeek(last), 6) : last;
   const from = zonedInstant(iso(rangeStart), "00:00", ctx.timezone).toISOString(),
     to = zonedInstant(iso(rangeEnd), "23:59:59", ctx.timezone).toISOString();
+  const { data: teamMembers } = await sb.from("org_team_members").select("team_id,employee_id");
   const [{ data: events }, { data: attendees }, { data: people }, { data: teams }, { data: departments }, { data: connections }] =
     await Promise.all([
       sb
@@ -36,7 +38,7 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
         .neq("status", "CANCELLED")
         .order("starts_at"),
       sb.from("calendar_attendees").select("event_id,employee_id,response"),
-      sb.from("employee_directory").select("id,full_name").order("full_name"),
+      sb.from("employee_directory").select("id,full_name,designation,department_id,department_name").order("full_name"),
       sb.from("org_teams").select("id,name").eq("is_active", true).order("name"),
       sb.from("departments").select("id,name").order("name"),
       sb
@@ -105,46 +107,12 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
                   <option>OTHER</option>
                 </select>
               </Field>
-              <Field label="Visibility">
-                <select name="visibility" className="input">
-                  <option>INVITEES</option>
-                  <option>ORG</option>
-                  <option>DEPARTMENT</option>
-                  <option>TEAM</option>
-                  <option>PRIVATE</option>
-                </select>
-              </Field>
-              <Field label="Department">
-                <select name="department_id" className="input">
-                  <option value="">Select department</option>
-                  {(departments ?? []).map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Team">
-                <select name="team_id" className="input">
-                  <option value="">Select team</option>
-                  {(teams ?? []).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Invite attendees">
-                <select name="attendee_ids" multiple className="input min-h-24">
-                  {(people ?? [])
-                    .filter((p) => p.id !== ctx.employee_id)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.full_name}
-                      </option>
-                    ))}
-                </select>
-              </Field>
+              <EventAudience
+                people={((people ?? []) as any[]).filter((p) => p.id !== ctx.employee_id)}
+                teams={teams ?? []}
+                departments={departments ?? []}
+                teamMembers={(teamMembers ?? []) as { team_id: string; employee_id: string }[]}
+              />
               <Field label="Date">
                 <input name="date" type="date" defaultValue={date} className="input" required />
               </Field>

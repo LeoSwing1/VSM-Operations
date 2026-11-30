@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PeoplePicker } from "@/components/people-picker";
 import { notFound } from "next/navigation";
 import { requireContext, can, canAny } from "@/lib/auth";
 import { supabaseServer } from "@/lib/supabase/server";
@@ -156,15 +157,10 @@ export default async function ProjectWorkspace({
             {manage && (
               <form action={addProjectMembers} className="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4">
                 <input type="hidden" name="project_id" value={id} />
-                <Field label="Add team members">
-                  <select name="members" multiple size={4} className="input min-w-64">
-                    {(directory ?? []).map((e: any) => (
-                      <option key={e.id} value={e.id}>
-                        {e.full_name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+                <div className="min-w-64 flex-1">
+                  <span className="label">Add team members</span>
+                  <PeoplePicker name="members" people={(directory ?? []).map((e: any) => ({ id: e.id, full_name: e.full_name }))} />
+                </div>
                 <button className="btn-ghost">Update roster</button>
               </form>
             )}
