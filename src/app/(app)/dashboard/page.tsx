@@ -164,7 +164,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <PunchCard events={myEvents.data ?? []} tz={tz} />
+        <PunchCard events={myEvents.data ?? []} tz={tz} stacked />
         <div className="grid grid-cols-2 gap-4 lg:col-span-2">
           <Stat label="My open tasks" value={myTasks.count ?? 0} href="/tasks" />
           <Stat

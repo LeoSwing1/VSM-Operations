@@ -16,7 +16,18 @@ const STATE = { OFF: "Not clocked in", WORKING: "Working", BREAK: "On break", DO
 type Req = Awaited<ReturnType<typeof punchRequirements>>;
 
 /** Live clock + punch buttons. Shares location (when offices are set up), takes a selfie (if required) and works offline. */
-export function PunchCard({ events, tz, targetMinutes = 480 }: { events: AttendanceEvent[]; tz: string; targetMinutes?: number }) {
+export function PunchCard({
+  events,
+  tz,
+  targetMinutes = 480,
+  stacked = false,
+}: {
+  events: AttendanceEvent[];
+  tz: string;
+  targetMinutes?: number;
+  /** Narrow places (dashboard column): ring on top, details and buttons underneath — never side by side. */
+  stacked?: boolean;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string; needsUpdate?: boolean } | null>(null);
@@ -109,7 +120,10 @@ export function PunchCard({ events, tz, targetMinutes = 480 }: { events: Attenda
   };
 
   return (
-    <section className="card flex flex-col gap-6 p-6 rise sm:flex-row sm:items-center" aria-live="polite">
+    <section
+      className={clsx("card flex min-w-0 flex-col gap-6 overflow-hidden p-6 rise", stacked ? "items-stretch" : "sm:flex-row sm:items-center")}
+      aria-live="polite"
+    >
       {selfieFor && (
         <SelfieCapture
           required={req?.selfie === "REQUIRED"}
@@ -121,7 +135,7 @@ export function PunchCard({ events, tz, targetMinutes = 480 }: { events: Attenda
           }}
         />
       )}
-      <div className="relative mx-auto h-44 w-44 shrink-0">
+      <div className={clsx("relative mx-auto shrink-0", stacked ? "h-40 w-40" : "h-44 w-44")}>
         <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90" aria-hidden>
           <circle cx="80" cy="80" r={R} fill="none" strokeWidth="10" className="stroke-line" />
           <circle
@@ -162,12 +176,16 @@ export function PunchCard({ events, tz, targetMinutes = 480 }: { events: Attenda
           In {fmt(first)} · Break {hms(c.breakMs).slice(0, 5)}
           {c.state === "BREAK" && <span className="ml-2 font-mono text-ember">break running</span>}
         </p>
-        <div className="mt-5 flex flex-wrap gap-2">
+        <div className={clsx("mt-5 gap-2", stacked ? "grid grid-cols-2" : "flex flex-wrap")}>
           {actions.map((a, i) => (
             <button
               key={a}
               disabled={pending}
-              className={`${i === 0 && a !== "BREAK_START" ? "btn-primary" : "btn-ghost"} min-h-12 flex-1 touch-manipulation sm:flex-none`}
+              className={clsx(
+                i === 0 && a !== "BREAK_START" ? "btn-primary" : "btn-ghost",
+                "min-h-12 min-w-0 touch-manipulation px-3",
+                stacked ? (actions.length === 1 ? "col-span-2" : "") : "flex-1 sm:flex-none",
+              )}
               onClick={() => click(a)}
             >
               {pending ? step || "Saving…" : LABEL[a]}
