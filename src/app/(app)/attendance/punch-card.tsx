@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
@@ -18,7 +19,7 @@ type Req = Awaited<ReturnType<typeof punchRequirements>>;
 export function PunchCard({ events, tz, targetMinutes = 480 }: { events: AttendanceEvent[]; tz: string; targetMinutes?: number }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; needsUpdate?: boolean } | null>(null);
   const [optimistic, setOptimistic] = useState<AttendanceEvent[] | null>(null);
   const [req, setReq] = useState<Req | null>(null);
   const [selfieFor, setSelfieFor] = useState<Act | null>(null);
@@ -92,7 +93,7 @@ export function PunchCard({ events, tz, targetMinutes = 480 }: { events: Attenda
     try {
       const r = await punch(a, opts, fd);
       if (!r.ok) setOptimistic(null);
-      setMsg({ ok: r.ok, text: r.message });
+      setMsg({ ok: r.ok, text: r.message, needsUpdate: r.needsUpdate });
     } catch {
       enqueuePunch({ type: a, at: stamp, ...opts });
       setQueued(loadQueue().length);
@@ -185,6 +186,11 @@ export function PunchCard({ events, tz, targetMinutes = 480 }: { events: Attenda
           </p>
         )}
         {msg && <p className={`mt-3 text-sm ${msg.ok ? "text-volt" : "text-danger"}`}>{msg.text}</p>}
+        {msg?.needsUpdate && (
+          <Link href="/daily-updates" className="btn-primary mt-3 inline-flex">
+            Write today&apos;s daily update
+          </Link>
+        )}
       </div>
     </section>
   );

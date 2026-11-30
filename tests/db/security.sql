@@ -77,6 +77,8 @@ insert into organizations(name, slug) values ('Other Co','other-co') returning i
 insert into employees(org_id,user_id,employee_code,full_name,official_email,role)
   values (:'org2',:'X','OC-1','Xavier','x@other.test','SUPER_ADMIN');
 select id as e_x from employees where user_id=:'X' \gset
+-- 0048 rules (clock-out needs a daily update) are switched off for the older suites and tested on their own below.
+update task_policy set require_update_to_clock_out = false, require_task_status = false;
 
 insert into salary_structures(org_id,employee_id,effective_from,base_monthly,target_incentive) values
  (:'org',:'e_a','2026-01-01',30000,5000),(:'org',:'e_b','2026-01-01',42000,6000),(:'org',:'e_h','2026-01-01',55000,0);
@@ -1446,11 +1448,79 @@ select t_ok((select state from task_board(:'d1') where employee_id = :'e_b') in 
 reset role;
 select t_ok(task_day_close(:'org', :'d1'::date) >= 1, 'evening close nudges people with open work');
 select t_ok(exists (select 1 from notifications where recipient_id = :'e_b' and title = '1 of 1 tasks still open today'), 'the person with open work is nudged');
-select t_ok(exists (select 1 from notifications where recipient_id = :'e_o' and title like '1 person hasn''t finished%' and body like 'Bhavna B (1 open)%'), 'their manager is told who is pending');
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_o' and title like '% your attention from today' and body like '%• Bhavna B — 1 task open%'), 'their manager is told who is pending');
 select t_ok(not exists (select 1 from notifications where recipient_id = :'e_a' and dedupe_key = 'task-nudge:' || :'d1'), 'people who finished are not nudged');
 select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select t_denied($$select task_day_close(current_org_id(), ist_today())$$, 'the app user cannot run the evening close');
 reset role;
+
+-- 0048: team work → team chat → acknowledgements → daily updates; clock-out rule
+insert into org_teams(org_id, name, lead_employee_id, created_by) values (:'org', 'QA Team', :'e_m', :'e_m') returning id as qa \gset
+insert into org_team_members(org_id, team_id, employee_id, member_role) values (:'org', :'qa', :'e_m', 'LEAD'), (:'org', :'qa', :'e_a', 'MEMBER'), (:'org', :'qa', :'e_b', 'MEMBER');
+select set_config('request.jwt.claim.sub', :'O', false); set role authenticated;
+select t_denied(format($$select assign_team_work(%L, 'Not my team', null, 'MEDIUM', ist_today(), now() + interval '1 day')$$, :'qa'), 'a lead of another team cannot give work to this team');
+reset role;
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_denied(format($$select assign_team_work(%L, 'Self assign', null, 'MEDIUM', ist_today(), now() + interval '1 day')$$, :'qa'), 'members cannot give work to their team');
+reset role;
+select set_config('request.jwt.claim.sub', :'M', false); set role authenticated;
+select t_ok(assign_team_work(:'qa', 'Build ANS landing page', 'Hero, services, EMI calculator', 'HIGH', ist_today(), ((ist_today() + 3) + time '18:00') at time zone 'Asia/Kolkata', 6) = 2, 'the lead gives week work to the team: one copy per member');
+reset role;
+select id as asg, chat_message_id as asg_msg from task_assignments where team_id = :'qa' \gset
+select (select chat_channel_id from org_teams where id = :'qa') as qa_chan \gset
+select t_ok(:'qa_chan' <> '' and exists (select 1 from chat_messages where id = :'asg_msg' and channel_id = :'qa_chan' and author_id = :'e_m' and body like '📌 Manoj Manager assigned a task to QA Team%Build ANS landing page%'), 'the team chat says who assigned what to the team');
+select t_ok((select count(*) from chat_channel_members where channel_id = :'qa_chan' and employee_id in (:'e_m', :'e_a', :'e_b')) = 3, 'the team chat group has every member');
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_a' and title = 'New task: Build ANS landing page')
+        and exists (select 1 from notifications where recipient_id = :'e_b' and title = 'New task: Build ANS landing page'), 'every member is notified');
+select t_ok(not exists (select 1 from notifications where dedupe_key like 'chat:' || :'asg_msg' || ':%'), 'the auto chat post does not add a second "new message" ping');
+select id as qa_a from tasks where assignment_id = :'asg' and assignee_id = :'e_a' \gset
+select id as qa_b from tasks where assignment_id = :'asg' and assignee_id = :'e_b' \gset
+select t_ok((select work_start = ist_today() and task_date = ist_today() + 3 from tasks where id = :'qa_a'), 'week work runs from the start day to the due day');
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_ok(exists (select 1 from task_board(ist_today() + 1) where employee_id = :'e_a' and total >= 1 and unacknowledged >= 1), 'board: week work counts on every day of the week, unacknowledged');
+update tasks set assignment_id = null, acknowledged_at = now() where id = :'qa_a';
+select t_ok((select assignment_id = :'asg' and acknowledged_at is null from tasks where id = :'qa_a'), 'assignment and acknowledgement cannot be faked by a direct edit');
+select t_denied(format($$select acknowledge_task(%L)$$, :'qa_b'), 'you cannot acknowledge someone else''s task');
+select acknowledge_task(:'qa_a');
+select t_ok(exists (select 1 from my_update_tasks(ist_today()) where id = :'qa_a'), 'the week task is in my daily-update list');
+reset role;
+select t_ok((select acknowledged_at is not null from tasks where id = :'qa_a'), 'a member acknowledges the task');
+select t_ok(exists (select 1 from chat_messages where channel_id = :'qa_chan' and parent_message_id = :'asg_msg' and body = '👍 Aman A acknowledged “Build ANS landing page”'), 'the acknowledgement is posted in the team chat as a reply');
+-- Rules on: no clock-out without an update; the update must cover every open task
+update task_policy set require_update_to_clock_out = true, require_task_status = true where org_id = :'org';
+select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select (record_attendance('CLOCK_IN')).event_type as b_in \gset
+reset role;
+update attendance_events set occurred_at = occurred_at - interval '2 hours', created_at = created_at - interval '2 hours' where employee_id = :'e_b';
+select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+do $$ begin
+  perform record_attendance('CLOCK_OUT');
+  raise exception 'FAIL: clock-out without a daily update was allowed';
+exception when others then
+  if sqlerrm not like 'Submit today''s daily update before you clock out%' then raise exception 'FAIL: unexpected error %', sqlerrm; end if;
+  raise notice 'PASS: you cannot clock out before submitting today''s daily update';
+end $$;
+insert into daily_updates(org_id, employee_id, work_date, completed, minutes_spent) values (:'org', :'e_b', ist_today(), 'Set up the landing page repo', 450) returning id as b_upd \gset
+select t_denied(format($$select daily_update_publish(%L, '[]'::jsonb)$$, :'b_upd'), 'the update must give a status for every open task');
+select t_ok(daily_update_publish(:'b_upd', format('[{"task_id":"%s","outcome":"DONE","hours":4,"note":"Hero + services done"}]', :'qa_b')::jsonb) = 1, 'the update reports on the task');
+reset role;
+select t_ok((select status = 'REVIEW' and actual_hours = 4 and acknowledged_at is not null from tasks where id = :'qa_b'), 'finishing in the update sends the task for approval (and counts as acknowledged)');
+select t_ok(exists (select 1 from chat_messages where channel_id = :'qa_chan' and author_id = :'e_b' and body like '📝 Daily update — Bhavna B%Hero + services done%'), 'the daily update is posted in the team chat');
+select t_ok(exists (select 1 from chat_messages where channel_id = :'qa_chan' and parent_message_id = :'asg_msg' and body like '📤 Bhavna B submitted “Build ANS landing page” for approval%'), 'the submission is posted in the team chat');
+select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select t_ok((select (record_attendance('CLOCK_OUT')).event_type = 'CLOCK_OUT'), 'with the update in, clock-out works');
+reset role;
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_denied(format($$select daily_update_publish(%L, '[]'::jsonb)$$, :'b_upd'), 'another member cannot publish your update');
+reset role;
+select set_config('request.jwt.claim.sub', :'M', false); set role authenticated;
+select review_task(:'qa_b', true, 90, null) is not null as ok2 \gset
+reset role;
+select t_ok(exists (select 1 from chat_messages where channel_id = :'qa_chan' and parent_message_id = :'asg_msg' and body like '✅ Manoj Manager approved Bhavna B''s “Build ANS landing page” · quality 90'), 'the approval is posted in the team chat');
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_denied($$update task_policy set require_update_to_clock_out = false$$, 'employees cannot switch the rules off') ;
+reset role;
+update task_policy set require_update_to_clock_out = false, require_task_status = false where org_id = :'org';
 
 -- Smoke: every public table is readable (subject to RLS) by every persona without policy errors.
 create or replace function t_sweep(label text) returns void language plpgsql as $$

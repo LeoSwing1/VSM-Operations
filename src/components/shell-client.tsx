@@ -25,7 +25,7 @@ export function NavLinks({ items, unread, employeeId }: { items: NavItem[]; unre
                   (i.href !== "/dashboard" &&
                     path.startsWith(i.href + "/") &&
                     !(i.href === "/projects" && path.startsWith("/projects/time")) &&
-                    !(i.href === "/tasks" && (path.startsWith("/tasks/board") || path.startsWith("/tasks/routines"))));
+                    !(i.href === "/tasks" && /^\/tasks\/(board|routines|team)/.test(path)));
                 return (
                   <li key={i.href}>
                     <Link

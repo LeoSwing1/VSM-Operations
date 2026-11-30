@@ -40,13 +40,15 @@ export function orgEventText(event: string, p: Payload): string {
       return `✔️ ${str(p.assignee)} completed “${str(p.title)}”${p.approved_by ? ` — approved by ${str(p.approved_by)}` : ""}${p.quality ? ` · quality ${str(p.quality)}` : ""}`;
     case "task.daily_summary": {
       const pending = Array.isArray(p.pending) ? p.pending.map((x) => str(x, 60)).slice(0, 15) : [];
+      const noUpdate = Array.isArray(p.no_update) ? p.no_update.map((x) => str(x, 60)).slice(0, 15) : [];
       const people = Number(p.people) || 0;
       const done = Number(p.all_done) || 0;
       const waiting = Number(p.awaiting) || 0;
       return (
         `📋 Task board ${str(p.date, 10)}: *${done}/${people}* finished all their tasks` +
         (waiting ? ` · ${waiting} awaiting approval` : "") +
-        (pending.length ? `\n⏳ Not done yet: ${pending.join(", ")}` : " · everyone is done 🎉")
+        (pending.length ? `\n⏳ Not done yet: ${pending.join(", ")}` : " · everyone is done 🎉") +
+        (noUpdate.length ? `\n📝 No daily update: ${noUpdate.join(", ")}` : "")
       );
     }
     case "integration.test":

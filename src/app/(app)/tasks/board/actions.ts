@@ -87,19 +87,18 @@ export async function assignForDay(fd: FormData) {
   const deadline = zonedInstant(d.date, d.due, ctx.timezone).toISOString();
 
   if (d.team_id) {
-    const { data, error } = await sb.rpc("create_team_task", {
+    const { data, error } = await sb.rpc("assign_team_work", {
       p_team: d.team_id,
-      p_mode: "EACH",
       p_title: d.title,
       p_description: d.description,
       p_priority: d.priority,
-      p_deadline: deadline,
+      p_start: d.date,
+      p_due: deadline,
       p_estimate: d.estimated_hours,
-      p_project: null,
     });
     if (error) flash(back, "err", dbMessage(error));
     revalidatePath("/tasks/board");
-    flash(back, "ok", `Assigned to ${data} team member${data === 1 ? "" : "s"} for ${d.date}. Each got a notification.`);
+    flash(back, "ok", `Assigned to ${data} team member${data === 1 ? "" : "s"} for ${d.date} — everyone was notified and it's in the team chat.`);
   }
 
   const rows = [...new Set(d.people)].map((id) => ({
@@ -154,4 +153,59 @@ export async function runRoutineToday(fd: FormData) {
   if (error) flash("/tasks/routines", "err", dbMessage(error));
   revalidatePath("/tasks/board");
   flash("/tasks/routines", "ok", data ? `${data} task${data === 1 ? "" : "s"} added for today.` : "Today's tasks already exist (or today is off / a holiday / they're on leave).");
+}
+
+const TeamWork = z.object({
+  team_id: z.string().uuid("Choose a team."),
+  title: z.string().trim().min(2, "Give the task a title.").max(300),
+  description: z.string().trim().max(5000).nullable(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]),
+  start: z.string().regex(DATE, "Pick a start date."),
+  due_date: z.string().regex(DATE, "Pick a due date."),
+  due_time: z.string().regex(TIME, "Pick a due time."),
+  estimated_hours: z.number().min(0).max(200).nullable(),
+});
+
+/** Give work to a whole team for a day or a week: everyone gets a copy + notification; the team chat is told. */
+export async function assignTeamWork(fd: FormData) {
+  const ctx = await requirePerm("tasks.manage");
+  const back = str(fd, "back") || "/tasks/team";
+  const p = TeamWork.safeParse({
+    team_id: str(fd, "team_id"),
+    title: str(fd, "title"),
+    description: optStr(fd, "description"),
+    priority: str(fd, "priority") || "MEDIUM",
+    start: str(fd, "start"),
+    due_date: str(fd, "due_date") || str(fd, "start"),
+    due_time: str(fd, "due_time") || "18:00",
+    estimated_hours: num(fd, "estimated_hours"),
+  });
+  if (!p.success) flash(back, "err", p.error.issues[0]?.message ?? "Check the form.");
+  const d = p.data;
+  const sb = await supabaseServer();
+  const { data, error } = await sb.rpc("assign_team_work", {
+    p_team: d.team_id,
+    p_title: d.title,
+    p_description: d.description,
+    p_priority: d.priority,
+    p_start: d.start,
+    p_due: zonedInstant(d.due_date, d.due_time, ctx.timezone).toISOString(),
+    p_estimate: d.estimated_hours,
+  });
+  if (error) flash(back, "err", dbMessage(error));
+  revalidatePath("/tasks/team");
+  revalidatePath("/tasks/board");
+  flash(back, "ok", `Assigned to ${data} team member${data === 1 ? "" : "s"} — everyone was notified and it's posted in the team chat.`);
+}
+
+export async function acknowledgeTask(fd: FormData) {
+  await requireContext();
+  const back = str(fd, "back") || "/tasks/team";
+  const id = z.string().uuid().safeParse(str(fd, "id"));
+  if (!id.success) flash(back, "err", "Unknown task.");
+  const sb = await supabaseServer();
+  const { error } = await sb.rpc("acknowledge_task", { p_task: id.data });
+  if (error) flash(back, "err", dbMessage(error));
+  revalidatePath("/tasks/team");
+  flash(back, "ok", "Acknowledged — your team and manager can see it. Report progress in your daily update each day.");
 }

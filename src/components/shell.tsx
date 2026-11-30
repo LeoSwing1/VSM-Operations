@@ -26,6 +26,7 @@ export function navFor(ctx: Ctx): NavItem[] {
     { href: "/teams", label: "Teams & groups", group: "Organisation", show: true },
     { href: "/calendar", label: "Calendar & schedules", group: "Work", show: true },
     { href: "/meetings", label: "Meetings", group: "Work", show: true },
+    { href: "/tasks/team", label: "Team work", group: "Work", show: true },
     { href: "/tasks/board", label: "Task board", group: "Work", show: true },
     { href: "/tasks", label: "Tasks", group: "Work", show: true },
     {

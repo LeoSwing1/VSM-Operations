@@ -322,6 +322,7 @@ grant execute on function task_routine_start(uuid) to authenticated;
 -- ---------------------------------------------------------------------------
 -- 5. Board + activity (scoped: yourself; your team with tasks.view_team; everyone with tasks.view_all)
 -- ---------------------------------------------------------------------------
+drop function if exists task_board(date, uuid);   -- 0048 widens it; keeps re-runs of the catch-up safe
 create or replace function task_board(p_day date, p_team uuid default null)
 returns table(employee_id uuid, full_name text, designation text, manager_name text,
               total int, done int, awaiting int, in_progress int, todo int, blocked int, overdue int, carried int,

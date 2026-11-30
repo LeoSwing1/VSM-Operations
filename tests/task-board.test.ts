@@ -122,6 +122,9 @@ describe("Slack / Teams day summary", () => {
     expect(t).toContain("6/9");
     expect(t).toContain("2 awaiting approval");
     expect(t).toContain("Not done yet: Kevin, Riya");
+    expect(orgEventText("task.daily_summary", { date: "2026-11-30", people: 2, all_done: 2, pending: [], no_update: ["Pooja"] })).toContain(
+      "No daily update: Pooja",
+    );
   });
   it("celebrates when everyone is done and credits the approver", () => {
     expect(orgEventText("task.daily_summary", { date: "2026-11-30", people: 3, all_done: 3, pending: [] })).toContain("everyone is done");

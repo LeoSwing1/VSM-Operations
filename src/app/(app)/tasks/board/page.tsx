@@ -47,6 +47,8 @@ type DayTask = {
   priority: string;
   deadline: string | null;
   task_date: string;
+  work_start: string | null;
+  acknowledged_at: string | null;
   started_at: string | null;
   submitted_at: string | null;
   reviewed_at: string | null;
@@ -83,10 +85,20 @@ export default async function TaskBoard({ searchParams }: { searchParams: Promis
   const s = summarize(rows);
 
   const taskCols =
-    "id, title, description, status, priority, deadline, task_date, started_at, submitted_at, reviewed_at, quality_score, review_note, estimated_hours, actual_hours, assignee_id, recurring_id, reviewer:employees!reviewed_by(full_name), assigner:employees!assigned_by(full_name)";
+    "id, title, description, status, priority, deadline, task_date, work_start, acknowledged_at, started_at, submitted_at, reviewed_at, quality_score, review_note, estimated_hours, actual_hours, assignee_id, recurring_id, reviewer:employees!reviewed_by(full_name), assigner:employees!assigned_by(full_name)";
+  const { data: updates } = ids.length
+    ? await sb.from("daily_updates").select("employee_id, completed, blockers, minutes_spent").eq("work_date", day).in("employee_id", ids)
+    : { data: [] };
+  const updateOf = new Map((updates ?? []).map((u) => [u.employee_id as string, u]));
   const [{ data: dayTasks }, { data: carried }] = ids.length
     ? await Promise.all([
-        sb.from("tasks").select(taskCols).eq("task_date", day).neq("status", "CANCELLED").in("assignee_id", ids).order("deadline"),
+        sb
+          .from("tasks")
+          .select(taskCols)
+          .or(`task_date.eq.${day},and(work_start.lte.${day},task_date.gte.${day})`)
+          .neq("status", "CANCELLED")
+          .in("assignee_id", ids)
+          .order("deadline"),
         day === today
           ? sb
               .from("tasks")
@@ -287,6 +299,7 @@ export default async function TaskBoard({ searchParams }: { searchParams: Promis
                   canReview={canReview}
                   back={back}
                   open={!isManager || r.employee_id === sp.focus}
+                  update={updateOf.get(r.employee_id) ?? null}
                 />
               ))}
             </ul>
@@ -338,6 +351,7 @@ function PersonRow({
   canReview,
   back,
   open,
+  update,
 }: {
   r: BoardRow;
   tasks: DayTask[];
@@ -347,6 +361,7 @@ function PersonRow({
   canReview: boolean;
   back: string;
   open: boolean;
+  update: { completed: string; blockers: string | null; minutes_spent: number | null } | null;
 }) {
   const meta = stateMeta(r.state);
   const pct = r.total ? Math.round((r.done / r.total) * 100) : 0;
@@ -385,7 +400,11 @@ function PersonRow({
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:justify-end">
             {!r.clocked_in && !r.on_leave && day <= localDate(new Date(), tz) && <span className="chip border-ember/50 text-ember">Not clocked in</span>}
-            {!r.update_done && r.total > 0 && <span className="chip border-line text-muted">No daily update</span>}
+            {!r.update_done && (r.total > 0 || r.clocked_in) && !r.on_leave && (
+              <span className={clsx("chip", r.clocked_in ? "border-danger/50 text-danger" : "border-line text-muted")}>No daily update</span>
+            )}
+            {r.update_done && <span className="chip border-volt/40 text-volt">Update ✓</span>}
+            {(r.unacknowledged ?? 0) > 0 && <span className="chip border-ember/50 text-ember">{r.unacknowledged} not acknowledged</span>}
             {r.carried > 0 && <span className="chip border-danger/50 text-danger">{r.carried} carried over</span>}
             {r.overdue > 0 && <span className="chip border-danger/50 text-danger">{r.overdue} overdue</span>}
             <Badge tone={meta.tone}>{meta.label}</Badge>
@@ -405,12 +424,19 @@ function PersonRow({
         </summary>
 
         <div className="border-t border-line p-4">
+          {update && (
+            <div className="mb-3 rounded-lg border border-line bg-panel p-3 text-sm">
+              <p className="eyebrow mb-1">Daily update{update.minutes_spent != null ? ` · ${fmtHours(update.minutes_spent / 60)}` : ""}</p>
+              <p className="line-clamp-4 whitespace-pre-wrap">{update.completed}</p>
+              {update.blockers && <p className="mt-1 text-danger">Blocker: {update.blockers}</p>}
+            </div>
+          )}
           {tasks.length === 0 ? (
             <p className="text-sm text-muted">{r.on_leave ? "On approved leave this day." : "No tasks for this day."}</p>
           ) : (
             <ul className="space-y-2">
               {tasks.map((t) => {
-                const carried = t.task_date < day;
+                const carried = t.task_date < day && !t.work_start;
                 const took = fmtSpan(t.started_at, t.submitted_at);
                 return (
                   <li key={t.id} className={clsx("rounded-lg border p-3", TASK_TONE[t.status] ?? "border-line")}>
@@ -422,6 +448,10 @@ function PersonRow({
                             {t.title}
                           </Link>
                           {t.recurring_id && <span className="ml-2 text-xs text-muted">🔁 daily</span>}
+                          {t.work_start && <span className="ml-2 text-xs text-muted">📅 week work · {fmtDate(t.work_start)} → {fmtDate(t.task_date)}</span>}
+                          {t.work_start && !t.acknowledged_at && !["COMPLETED", "REVIEW"].includes(t.status) && (
+                            <span className="ml-2 text-xs text-ember">not acknowledged</span>
+                          )}
                           {carried && <span className="ml-2 text-xs text-danger">from {fmtDate(t.task_date)}</span>}
                         </p>
                         {t.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted">{t.description}</p>}

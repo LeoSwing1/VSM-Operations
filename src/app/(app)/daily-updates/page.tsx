@@ -2,9 +2,9 @@ import Link from "next/link";
 import { requireContext, canAny } from "@/lib/auth";
 import { supabaseServer } from "@/lib/supabase/server";
 import { Card, Empty, Flash, PageHeader } from "@/components/ui";
-import { fmtDate, localDate } from "@/lib/engines/time";
+import { fmtDate, fmtDateTime, localDate } from "@/lib/engines/time";
 import { commentUpdate, submitUpdate } from "./actions";
-import { DailyUpdateForm } from "./update-form";
+import { DailyUpdateForm, type TaskReport, type UpdateTask } from "./update-form";
 import { summariseDayEvents } from "@/lib/engines/attendance";
 
 export const metadata = { title: "Daily updates" };
@@ -22,7 +22,7 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
     const { data } = await sb
       .from("daily_updates")
       .select(
-        "id, work_date, completed, in_progress, blockers, tomorrow, minutes_spent, manager_comment, employee:employees!daily_updates_employee_id_fkey(full_name)",
+        "id, work_date, completed, in_progress, blockers, tomorrow, minutes_spent, manager_comment, employee:employees!daily_updates_employee_id_fkey(full_name), tasks:daily_update_tasks(outcome, note, hours, task:tasks(title, status))",
       )
       .neq("employee_id", ctx.employee_id)
       .gte("work_date", since)
@@ -45,6 +45,26 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
                 {u.in_progress && <p className="mt-2 text-sm text-muted">In progress: {u.in_progress}</p>}
                 {u.blockers && <p className="mt-2 text-sm text-ember">Blockers: {u.blockers}</p>}
                 {u.tomorrow && <p className="mt-2 text-sm text-muted">Tomorrow: {u.tomorrow}</p>}
+                {u.tasks?.length > 0 && (
+                  <ul className="mt-3 space-y-1 border-t border-line pt-3 text-sm">
+                    {u.tasks.map((r: any, i: number) => (
+                      <li key={i} className="flex gap-2">
+                        <span className={r.outcome === "DONE" ? "text-volt" : r.outcome === "BLOCKED" ? "text-danger" : "text-muted"}>
+                          {r.outcome === "DONE" ? "✓" : r.outcome === "BLOCKED" ? "⛔" : r.outcome === "WORKED" ? "▶" : "○"}
+                        </span>
+                        <span className="min-w-0">
+                          {r.task?.title ?? "Task"}
+                          <span className="text-muted">
+                            {" — "}
+                            {{ DONE: "finished", WORKED: "worked on it", BLOCKED: "blocked", NOT_STARTED: "not started" }[r.outcome as string]}
+                            {r.hours != null ? ` · ${r.hours} h` : ""}
+                            {r.note ? ` · ${r.note}` : ""}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {u.manager_comment ? (
                   <p className="mt-3 border-t border-line pt-3 text-xs text-volt">Your feedback: {u.manager_comment}</p>
                 ) : (
@@ -90,6 +110,39 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
       .neq("status", "CANCELLED")
       .order("deadline"),
   ]);
+  const [{ data: openTasks }, { data: policy }] = await Promise.all([
+    sb.rpc("my_update_tasks", { p_day: date }),
+    sb.from("task_policy").select("require_update_to_clock_out, require_task_status").maybeSingle(),
+  ]);
+  const existing = mine?.find((u) => u.work_date === date);
+  const { data: reported } = existing
+    ? await sb.from("daily_update_tasks").select("task_id, outcome, note, hours").eq("update_id", existing.id)
+    : { data: [] };
+  const updateTasks: UpdateTask[] = ((openTasks ?? []) as {
+    id: string;
+    title: string;
+    status: string;
+    deadline: string | null;
+    task_date: string | null;
+    work_start: string | null;
+    team_name: string | null;
+    assigned_by_name: string | null;
+    acknowledged_at: string | null;
+  }[]).map((k) => ({
+    id: k.id,
+    title: k.title,
+    status: k.status,
+    deadline: k.deadline,
+    dueLabel: k.deadline ? fmtDateTime(k.deadline, ctx.timezone) : null,
+    team: k.team_name,
+    week: !!k.work_start,
+    acknowledged: !!k.acknowledged_at,
+    assignedBy: k.assigned_by_name,
+    carried: !!k.task_date && k.task_date < date && !k.work_start,
+  }));
+  const reports: Record<string, TaskReport> = Object.fromEntries(
+    (reported ?? []).map((r) => [r.task_id, { outcome: r.outcome, note: r.note ?? "", hours: r.hours == null ? "" : String(r.hours) }]),
+  );
   const bullets = (rows: { title: string }[]) => rows.map((r) => `• ${r.title}`).join("\n");
   const tasksOf = (d: string, statuses: string[]) => (myTasks ?? []).filter((r) => r.task_date === d && statuses.includes(r.status));
   const fromTasks = {
@@ -112,6 +165,12 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
         )}
       </PageHeader>
       <Flash sp={sp} />
+      {(policy?.require_update_to_clock_out ?? true) && date === today && !t && (
+        <p className="mb-4 rounded-lg border border-ember/50 bg-ember/10 px-4 py-3 text-sm">
+          Clocking in only shows you were here — your daily update shows the work. Submit it before you clock out; clock-out is
+          locked until it&apos;s in.
+        </p>
+      )}
       <Card title={date === today ? `Today · ${fmtDate(today)}` : fmtDate(date)}>
         {t?.reviewed_by ? (
           <div className="space-y-3 text-sm">
@@ -131,6 +190,9 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
             maxDate={today}
             exists={!!t}
             hoursFromAttendance={hoursFromAttendance}
+            tasks={updateTasks}
+            reports={reports}
+            required={policy?.require_task_status ?? true}
             initial={{
               completed: t ? (t.completed ?? "") : fromTasks.completed,
               in_progress: t ? (t.in_progress ?? "") : fromTasks.in_progress,

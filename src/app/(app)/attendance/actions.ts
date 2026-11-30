@@ -22,7 +22,7 @@ export async function punch(
   type: string,
   opts: PunchOptions = {},
   selfie?: FormData,
-): Promise<{ ok: boolean; message: string; flagged?: boolean }> {
+): Promise<{ ok: boolean; message: string; flagged?: boolean; needsUpdate?: boolean }> {
   const ctx = await requireContext();
   const t = Punch.safeParse(type);
   if (!t.success) return { ok: false, message: "Invalid action" };
@@ -49,7 +49,8 @@ export async function punch(
   });
   if (error) {
     if (selfiePath) await sb.storage.from("attendance-selfies").remove([selfiePath]);
-    return { ok: false, message: dbMessage(error) };
+    const message = dbMessage(error);
+    return { ok: false, message, needsUpdate: /daily update before you clock out/i.test(message) };
   }
   revalidatePath("/attendance");
   revalidatePath("/dashboard");

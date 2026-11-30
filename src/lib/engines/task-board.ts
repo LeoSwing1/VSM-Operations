@@ -26,6 +26,8 @@ export type BoardRow = {
   clocked_in: boolean;
   update_done: boolean;
   state: BoardState;
+  unacknowledged?: number;
+  update_minutes?: number | null;
 };
 
 export const STATE_META: Record<BoardState, { label: string; tone: "red" | "amber" | "blue" | "green" | "grey"; rank: number }> = {
