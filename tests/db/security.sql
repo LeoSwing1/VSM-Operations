@@ -1393,6 +1393,65 @@ select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
 select t_denied(format($$select auth_other_sessions(%L, null)$$, :'B'), 'the app user cannot look up anyone''s sessions');
 reset role;
 
+-- 0047: daily task board, routines, approvals and nudges
+select (ist_today() + 1) as d1 \gset
+select set_config('request.jwt.claim.sub', :'M', false); set role authenticated;
+insert into task_recurring(org_id, title, assignee_id, weekdays, due_time, start_date) values (:'org', 'Post 2 reels and reply to DMs', :'e_a', '{1,2,3,4,5,6,7}', '17:00', ist_today()) returning id as rt \gset
+reset role;
+select t_ok((select created_by from task_recurring where id = :'rt') = :'e_m', 'a routine records who set it');
+select set_config('request.jwt.claim.sub', :'O', false); set role authenticated;
+select t_denied(format($$insert into task_recurring(org_id, title, assignee_id) values (%L, 'Not my team', %L)$$, :'org', :'e_a'), 'a team lead cannot give daily work to another team''s member');
+select t_none(format($$select count(*) from task_recurring where id = %L having count(*) > 0$$, :'rt'), 'another team lead cannot see that routine');
+reset role;
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_denied(format($$insert into task_recurring(org_id, title, assignee_id) values (%L, 'Self routine', %L)$$, :'org', :'e_a'), 'employees cannot create routines');
+select t_ok((select count(*) from task_recurring where id = :'rt') = 1, 'the assignee can see their routine');
+select t_denied(format($$select task_routine_start(%L)$$, :'rt'), 'employees cannot run a routine');
+select t_denied(format($$select task_recurring_generate(%L, ist_today(), null)$$, :'org'), 'the app user cannot run the generator');
+reset role;
+select t_ok(task_recurring_generate(:'org', :'d1'::date, null) = 1, 'the routine creates the day''s task');
+select t_ok(task_recurring_generate(:'org', :'d1'::date, null) = 0, 'running it again creates nothing (idempotent)');
+select id as rtask from tasks where recurring_id = :'rt' and task_date = :'d1' \gset
+select t_ok((select assigned_by = :'e_m' and assignee_id = :'e_a' and status = 'TODO' from tasks where id = :'rtask'), 'the routine task is assigned by the routine''s owner');
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_a' and title = 'Your daily tasks · 1'), 'the assignee gets one "daily tasks" note');
+select t_ok(not exists (select 1 from email_outbox where dedupe_key = 'task.assigned:' || :'rtask' || ':' || :'e_a'), 'no per-task email for routine tasks');
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_denied(format($$update tasks set task_date = task_date + 1 where id = %L$$, :'rtask'), 'the assignee cannot move the work day');
+update tasks set recurring_id = null where id = :'rtask';
+update tasks set status = 'IN_PROGRESS' where id = :'rtask';
+update tasks set status = 'REVIEW', actual_hours = 1.5 where id = :'rtask';
+reset role;
+select t_ok((select recurring_id from tasks where id = :'rtask') = :'rt', 'the routine link cannot be cleared by the assignee');
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_m' and title = 'Ready for approval: Post 2 reels and reply to DMs'), 'the manager is asked to approve');
+select set_config('request.jwt.claim.sub', :'M', false); set role authenticated;
+select review_task(:'rtask', true, 85, 'Good work') is not null as reviewed \gset
+reset role;
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_a' and title = '✅ Approved: Post 2 reels and reply to DMs' and body like 'Approved by Manoj Manager · quality 85%'), 'the assignee is told who approved it');
+select set_config('request.jwt.claim.sub', :'M', false); set role authenticated;
+select t_ok((select state = 'DONE' and done = 1 and last_approved_by = 'Manoj Manager' and actual_hours = 1.5 from task_board(:'d1') where employee_id = :'e_a'), 'board: the manager sees the person as done, approved by them');
+select t_ok(exists (select 1 from task_activity(ist_today()) where task_id = :'rtask' and kind = 'review.approved' and actor_name = 'Manoj Manager'), 'activity: "manager approved" is in today''s feed');
+reset role;
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_ok((select count(*) from task_board(:'d1')) = 1, 'board: an employee only sees their own row');
+reset role;
+select set_config('request.jwt.claim.sub', :'B', false); set role authenticated;
+select t_ok(not exists (select 1 from task_board(:'d1') where employee_id = :'e_a'), 'board: other employees do not see you');
+select t_ok(not exists (select 1 from task_activity(ist_today()) where task_id = :'rtask'), 'activity: other employees do not see your tasks');
+reset role;
+-- HR can assign and see anyone; a deadline sets the work day
+select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+insert into tasks(org_id, title, assignee_id, deadline, status) values (:'org', 'Collect KYC documents', :'e_b', ((:'d1')::date + time '15:00') at time zone 'Asia/Kolkata', 'TODO') returning id as htask \gset
+select t_ok((select task_date from tasks where id = :'htask') = :'d1'::date, 'a task''s work day follows its deadline');
+select t_ok((select state from task_board(:'d1') where employee_id = :'e_b') in ('NOT_STARTED','BEHIND'), 'board: HR sees everyone, with what is not done');
+reset role;
+select t_ok(task_day_close(:'org', :'d1'::date) >= 1, 'evening close nudges people with open work');
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_b' and title = '1 of 1 tasks still open today'), 'the person with open work is nudged');
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_o' and title like '1 person hasn''t finished%' and body like 'Bhavna B (1 open)%'), 'their manager is told who is pending');
+select t_ok(not exists (select 1 from notifications where recipient_id = :'e_a' and dedupe_key = 'task-nudge:' || :'d1'), 'people who finished are not nudged');
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_denied($$select task_day_close(current_org_id(), ist_today())$$, 'the app user cannot run the evening close');
+reset role;
+
 -- Smoke: every public table is readable (subject to RLS) by every persona without policy errors.
 create or replace function t_sweep(label text) returns void language plpgsql as $$
 declare t record; n int;

@@ -18,6 +18,7 @@ export const EVENT_LABEL: Record<string, string> = {
   "payroll.approved": "Payroll approved",
   "announcement.published": "Announcement",
   "task.completed": "Task completed",
+  "task.daily_summary": "Daily task summary",
   "integration.failing": "Integration failing",
 };
 
@@ -36,7 +37,18 @@ export function orgEventText(event: string, p: Payload): string {
     case "announcement.published":
       return `📣 ${str(p.title)}`;
     case "task.completed":
-      return `✔️ ${str(p.assignee)} completed “${str(p.title)}”${p.quality ? ` · quality ${str(p.quality)}` : ""}`;
+      return `✔️ ${str(p.assignee)} completed “${str(p.title)}”${p.approved_by ? ` — approved by ${str(p.approved_by)}` : ""}${p.quality ? ` · quality ${str(p.quality)}` : ""}`;
+    case "task.daily_summary": {
+      const pending = Array.isArray(p.pending) ? p.pending.map((x) => str(x, 60)).slice(0, 15) : [];
+      const people = Number(p.people) || 0;
+      const done = Number(p.all_done) || 0;
+      const waiting = Number(p.awaiting) || 0;
+      return (
+        `📋 Task board ${str(p.date, 10)}: *${done}/${people}* finished all their tasks` +
+        (waiting ? ` · ${waiting} awaiting approval` : "") +
+        (pending.length ? `\n⏳ Not done yet: ${pending.join(", ")}` : " · everyone is done 🎉")
+      );
+    }
     case "integration.test":
       return `🔧 ${str(p.title) || "VSM Ops test"} — ${str(p.summary || p.body)}`;
     case "integration.failing":

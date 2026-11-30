@@ -89,6 +89,9 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<Re
   return (
     <>
       <PageHeader eyebrow="Work" title="Tasks">
+        <Link className="btn-primary" href="/tasks/board">
+          Task board
+        </Link>
         <Link className="btn-ghost" href="/time">
           Timesheets
         </Link>

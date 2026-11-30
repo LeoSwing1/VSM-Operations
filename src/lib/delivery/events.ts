@@ -7,6 +7,7 @@ export const ORG_EVENTS = [
   "payroll.approved",
   "announcement.published",
   "task.completed",
+  "task.daily_summary",
   "integration.failing",
 ] as const;
 export type OrgEvent = (typeof ORG_EVENTS)[number];

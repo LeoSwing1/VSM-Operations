@@ -73,7 +73,7 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
   // That day's attendance, to suggest the hours.
   const dayStart = new Date(`${date}T00:00:00+05:30`).toISOString();
   const dayEnd = new Date(new Date(`${date}T00:00:00+05:30`).getTime() + 86_400_000).toISOString();
-  const [{ data: mine }, { data: punches }] = await Promise.all([
+  const [{ data: mine }, { data: punches }, { data: myTasks }] = await Promise.all([
     sb.from("daily_updates").select("*").eq("employee_id", ctx.employee_id).order("work_date", { ascending: false }).limit(30),
     sb
       .from("attendance_events")
@@ -81,7 +81,22 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
       .eq("employee_id", ctx.employee_id)
       .gte("occurred_at", dayStart)
       .lt("occurred_at", dayEnd),
+    // That day's (and the next day's) tasks from the task board, to pre-fill a new update.
+    sb
+      .from("tasks")
+      .select("title, status, task_date")
+      .eq("assignee_id", ctx.employee_id)
+      .in("task_date", [date, shift(date, 1)])
+      .neq("status", "CANCELLED")
+      .order("deadline"),
   ]);
+  const bullets = (rows: { title: string }[]) => rows.map((r) => `• ${r.title}`).join("\n");
+  const tasksOf = (d: string, statuses: string[]) => (myTasks ?? []).filter((r) => r.task_date === d && statuses.includes(r.status));
+  const fromTasks = {
+    completed: bullets(tasksOf(date, ["COMPLETED", "REVIEW"])),
+    in_progress: bullets(tasksOf(date, ["IN_PROGRESS", "BLOCKED", "TODO", "BACKLOG"])),
+    tomorrow: bullets(tasksOf(shift(date, 1), ["TODO", "BACKLOG", "IN_PROGRESS", "BLOCKED"])),
+  };
   const worked = punches?.length
     ? summariseDayEvents(punches as never, date === today ? new Date().toISOString() : undefined).workedMinutes
     : 0;
@@ -117,10 +132,10 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
             exists={!!t}
             hoursFromAttendance={hoursFromAttendance}
             initial={{
-              completed: t?.completed ?? "",
-              in_progress: t?.in_progress ?? "",
+              completed: t ? (t.completed ?? "") : fromTasks.completed,
+              in_progress: t ? (t.in_progress ?? "") : fromTasks.in_progress,
               blockers: t?.blockers ?? "",
-              tomorrow: t?.tomorrow ?? "",
+              tomorrow: t ? (t.tomorrow ?? "") : fromTasks.tomorrow,
               hours: t?.minutes_spent ? String(t.minutes_spent / 60) : "",
             }}
           />

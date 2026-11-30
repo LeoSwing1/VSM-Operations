@@ -26,6 +26,14 @@
     {
       "path": "/api/cron/reports",
       "schedule": "40 19 * * *"
+    },
+    {
+      "path": "/api/cron/tasks?slot=am",
+      "schedule": "45 1 * * *"
+    },
+    {
+      "path": "/api/cron/tasks?slot=pm",
+      "schedule": "15 13 * * *"
     }
   ]
 }
