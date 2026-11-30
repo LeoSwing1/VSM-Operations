@@ -194,6 +194,7 @@ export function Shell({ ctx, unread, today, children }: { ctx: Ctx; unread: numb
               { href: "/attendance", label: "My attendance" },
               { href: "/my-assets", label: "My assets" },
               { href: "/notifications/preferences", label: "Notification settings" },
+              { href: "/settings/sign-ins", label: can(ctx, "audit.view") ? "Sign-in log (everyone)" : "My sign-ins" },
               { href: "/login/reset", label: "Change password" },
               ...(ctx.role === "SUPER_ADMIN" ? [{ href: "/settings/admin", label: "Super Admin console" }] : []),
               ...(can(ctx, "roles.manage") ? [{ href: "/settings/access", label: "Roles & permissions" }] : []),

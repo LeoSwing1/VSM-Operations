@@ -101,3 +101,24 @@ describe("one session at a time", () => {
     expect(res.headers.get("location")).toBeNull();
   });
 });
+
+describe("location step after each sign-in", () => {
+  it("sends a new session to the location page, and lets it through once the cookie matches", async () => {
+    vi.stubEnv("LOCATION_GATE_SECRET", "k");
+    state.claims = { sub: "kevin", session_id: "sess-9" };
+    const res = await run("/tasks/board?date=2026-11-30");
+    expect(res.headers.get("location")).toBe("https://vsm.test/login/location?next=%2Ftasks%2Fboard%3Fdate%3D2026-11-30");
+    const { locationToken } = await import("@/lib/location-gate");
+    const ok = await run("/tasks/board", `sb-x-auth-token=t; vsm_loc=${await locationToken("sess-9", "k")}`);
+    expect(ok.headers.get("location")).toBeNull();
+    const other = await run("/tasks/board", `sb-x-auth-token=t; vsm_loc=${await locationToken("sess-OLD", "k")}`);
+    expect(other.headers.get("location")).toMatch(/\/login\/location/);
+  });
+  it("never blocks API calls or the login pages", async () => {
+    vi.stubEnv("LOCATION_GATE_SECRET", "k");
+    state.claims = { sub: "kevin", session_id: "sess-9" };
+    expect((await run("/api/chat/inbox")).status).not.toBe(307);
+    state.user = { id: "kevin", user_metadata: {} };
+    expect((await run("/login/location")).headers.get("location")).toBeNull();
+  });
+});

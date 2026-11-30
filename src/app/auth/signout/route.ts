@@ -10,5 +10,6 @@ export async function POST(req: NextRequest) {
   await sb.auth.signOut({ scope: "local" });
   const res = NextResponse.redirect(new URL("/login", req.url), { status: 303 });
   res.cookies.set("vsm_other_sessions", "", { path: "/", maxAge: 0 });
+  res.cookies.set("vsm_loc", "", { path: "/", maxAge: 0 });
   return res;
 }

@@ -1,4 +1,5 @@
 import { appUrl } from "@/lib/app-url";
+import { signedMapUrl } from "@/lib/map-sign";
 /**
  * Email templates — HTML + plain text. Salary emails NEVER contain amounts: they link to the
  * authenticated payslip page. Every value is escaped.
@@ -199,3 +200,67 @@ export function render(template: string, payload: P): Rendered | null {
   const t = templates[template];
   return t ? t(payload) : null;
 }
+
+// ---- Sign-in alerts (0050) ------------------------------------------------------------------------------------
+function signInBlock(p: P) {
+  const hasGps = p.lat !== null && p.lat !== undefined && p.lng !== null && p.lng !== undefined;
+  const gps = hasGps ? `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}` : null;
+  const place = [p.city, p.region, p.country].filter(Boolean).join(", ");
+  const maps = hasGps ? `https://www.google.com/maps?q=${Number(p.lat).toFixed(6)},${Number(p.lng).toFixed(6)}` : null;
+  const img = hasGps ? signedMapUrl(app(), p.lat, p.lng, p.accuracy) : null;
+  const html =
+    detailRows([
+      ["Account", p.email],
+      ["When", p.at_label],
+      ["Device", p.device],
+      ["IP address", p.ip],
+      ["Approx. place (from IP)", place || null],
+      ["GPS position", gps ? `${gps}${p.accuracy ? ` (±${p.accuracy} m)` : ""}` : "Not shared"],
+    ]) +
+    (maps
+      ? `<a href="${esc(maps)}" style="display:block;margin:14px 0 4px;text-decoration:none">${
+          img
+            ? `<img src="${esc(img)}" width="496" alt="Map of the sign-in location" style="display:block;width:100%;max-width:496px;height:auto;border-radius:10px;border:1px solid #2a2a2e">`
+            : ""
+        }<span style="display:inline-block;margin-top:8px;color:#D7FF3A;font-size:13px">📍 Open in Google Maps →</span></a><p style="margin:2px 0 0;font-size:11px;color:#7a7a76">Map © OpenStreetMap contributors</p>`
+      : "");
+  const text = [
+    `Account: ${p.email}`,
+    `When: ${p.at_label}`,
+    `Device: ${p.device ?? "-"}`,
+    `IP address: ${p.ip ?? "-"}`,
+    place ? `Approx. place (from IP): ${place}` : null,
+    `GPS position: ${gps ? `${gps}${p.accuracy ? ` (±${p.accuracy} m)` : ""}` : "Not shared"}`,
+    maps ? `Map: ${maps}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return { html, text };
+}
+
+templates["auth.sign_in"] = (p) => {
+  const b = signInBlock(p);
+  return {
+    subject: `New sign-in to VSM Ops — ${p.device ?? "new device"}${p.city ? `, ${p.city}` : ""}`,
+    html: layout(
+      `Hi ${String(p.name ?? "there").split(" ")[0]}, you just signed in`,
+      `We noticed a new sign-in to your VSM Operations account.` +
+        b.html +
+        `<p style="color:#c9c9c4;margin-top:16px"><b>Wasn't you?</b> Reset your password now — that signs this device out — and tell your admin.</p>`,
+      { label: "Reset my password", href: `${app()}/login?forgot=1` },
+    ),
+    text: `New sign-in to your VSM Operations account\n\n${b.text}\n\nWasn't you? Reset your password: ${app()}/login?forgot=1`,
+  };
+};
+
+templates["auth.sign_in_admin"] = (p) => {
+  const b = signInBlock(p);
+  return {
+    subject: `Sign-in: ${p.name} — ${p.device ?? "device"}${p.city ? `, ${p.city}` : ""}`,
+    html: layout(`${String(p.name)} signed in`, `A team member signed in to VSM Operations.` + b.html, {
+      label: "Open the sign-in log",
+      href: `${app()}/settings/sign-ins`,
+    }),
+    text: `${p.name} signed in to VSM Operations\n\n${b.text}\n\nSign-in log: ${app()}/settings/sign-ins`,
+  };
+};

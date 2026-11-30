@@ -26,3 +26,17 @@
 - `/api/chat/inbox`; `src/components/chat/floating-chat.tsx` (bottom-right on every page except /chat; unread badge; pop + fading rings
   for 7 s when a message arrives, soft ring while unread; panel with newest chats on top). Chat list page sorted newest first with previews.
 - Verified: vitest 242, DB suite 565 (normal + strict), catch_up applied twice on the simulated live DB, tsc, next build.
+
+# Block 50 — Mini chat + sign-in alerts with location
+
+- Floating chat is a real mini chat: newest conversations on top, tap → messages + reply box inside the window (marks read,
+  live updates, Enter to send, Expand ↗ to the full chat). Red fading rings + red badge on new messages.
+  `/api/chat/inbox` falls back to the older RPCs when 0049 isn't applied yet.
+- Migration `0050_sign_in_alerts_location.sql`: `login_policy` (location required, email the person, email admins — on/on/off),
+  `login_events` (IP, device, GPS, accuracy, IP city), `record_sign_in` + `login_requires_location` (service key only).
+- `/login/location` asks the browser for its position once per sign-in; `/auth/location` records it (service key — approved:
+  a security log the browser must not fake), emails the person (and admins if switched on) and sets an HttpOnly cookie =
+  HMAC(session id). The middleware sends sessions without it to `/login/location`. Fails open if the database isn't updated.
+- Email `auth.sign_in` / `auth.sign_in_admin` with a signed map image `/api/public/map` (OpenStreetMap tiles + pin, sharp).
+- `/settings/sign-ins`: everyone sees their own; audit.view sees all with map thumbnails; settings.manage edits the rules.
+- Verified: vitest 253, DB suite 578 (normal + strict), catch_up applied twice on the simulated live DB, tsc, next build.

@@ -1532,6 +1532,31 @@ select set_config('request.jwt.claim.sub', :'X', false); set role authenticated;
 select t_ok(not exists (select 1 from my_chat_inbox(50) where channel_id = :'qa_chan'), 'chat inbox: other organisations see nothing');
 reset role;
 
+-- 0050: sign-in alerts with location
+select record_sign_in(:'A', 'sess-aaaa-0001', '49.36.10.20', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131', 'Chrome on Windows', 28.98445, 77.70642, 18, 'Meerut', 'UP', 'in') ->> 'new' as si_new \gset
+select t_ok(:'si_new' = 'true', 'a new session is recorded');
+select t_ok((select latitude = 28.98445 and longitude = 77.70642 and accuracy_m = 18 and country = 'IN' and emailed from login_events where session_id = 'sess-aaaa-0001'), 'IP, device, GPS and city are stored');
+select t_ok(exists (select 1 from email_outbox where template = 'auth.sign_in' and to_email = 'a@vsm.test' and payload->>'lat' = '28.984450'), 'the person gets a sign-in email with the location');
+select t_ok((record_sign_in(:'A', 'sess-aaaa-0001', '49.36.10.20', 'x', 'Chrome on Windows', 28.99, 77.71, 12, null, null, null) ->> 'new') = 'false', 'the same session does not email twice');
+select t_ok((select count(*) from email_outbox where template = 'auth.sign_in' and to_email = 'a@vsm.test') = 1 and (select latitude from login_events where session_id = 'sess-aaaa-0001') = 28.99, 'a re-shared position updates the record');
+select t_ok(not exists (select 1 from email_outbox where template = 'auth.sign_in_admin'), 'admin copies are off by default');
+update login_policy set email_admins = true where org_id = :'org';
+select record_sign_in(:'B', 'sess-bbbb-0001', '1.2.3.4', 'x', 'Safari on iPhone', 28.6, 77.3, 30, 'Noida', 'UP', 'IN') is not null as b_si \gset
+select t_ok(exists (select 1 from email_outbox where template = 'auth.sign_in_admin' and to_email = 'founder@vsm.test'), 'with admin copies on, the Super Admin gets one');
+update login_policy set email_admins = false where org_id = :'org';
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_ok((select count(*) from login_events) = 1, 'an employee sees only their own sign-ins');
+select t_denied(format($$select record_sign_in(%L, 'sess-fake-0001', '9.9.9.9', 'x', 'x', 0, 0, 1, null, null, null)$$, :'A'), 'the browser cannot write sign-in records');
+select t_denied($$update login_policy set require_location = false$$, 'employees cannot switch off the location rule');
+reset role;
+select set_config('request.jwt.claim.sub', :'S', false); set role authenticated;
+select t_ok((select count(*) from login_events) >= 2, 'the Super Admin sees everyone''s sign-ins');
+update login_policy set email_admins = true;
+reset role;
+select t_ok((select email_admins from login_policy where org_id = :'org'), 'the Super Admin can change the sign-in rules');
+update login_policy set email_admins = false where org_id = :'org';
+select t_ok(login_requires_location(:'A'), 'location is required by default');
+
 -- Smoke: every public table is readable (subject to RLS) by every persona without policy errors.
 create or replace function t_sweep(label text) returns void language plpgsql as $$
 declare t record; n int;

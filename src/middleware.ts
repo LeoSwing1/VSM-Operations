@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { AUTH_COOKIE_OPTIONS, hardenCookie } from "@/lib/supabase/cookies";
+import { LOCATION_COOKIE, locationTokenValid } from "@/lib/location-gate";
 
 const PUBLIC = [
   /^\/login/,
@@ -46,6 +47,7 @@ export async function middleware(req: NextRequest) {
     return r;
   };
   let user: { id: string; user_metadata: Record<string, unknown> } | null = null;
+  let sessionId: string | null = null;
   if (path === "/login" || path.startsWith("/login/")) {
     // Sign-in and password pages ask Supabase directly: a cookie can still hold an unexpired token for a session that
     // was ended (e.g. after "Email new password"). Trusting it locally sent people to "choose your password" without
@@ -57,6 +59,7 @@ export async function middleware(req: NextRequest) {
     const { data: claimsData } = await supabase.auth.getClaims();
     const claims = claimsData?.claims;
     user = claims?.sub ? { id: claims.sub, user_metadata: (claims.user_metadata ?? {}) as Record<string, unknown> } : null;
+    sessionId = typeof claims?.session_id === "string" ? claims.session_id : null;
   }
   if (!user && !PUBLIC.some((r) => r.test(path))) {
     if (path.startsWith("/api/")) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
@@ -101,6 +104,15 @@ export async function middleware(req: NextRequest) {
     to.pathname = "/login/reset";
     to.search = "?forced=1";
     return redirect(to);
+  }
+  // Every sign-in shares the device's location once before the panel opens (recorded + emailed by /auth/location).
+  if (user && sessionId && !PUBLIC.some((r) => r.test(path)) && !path.startsWith("/api/")) {
+    if (!(await locationTokenValid(req.cookies.get(LOCATION_COOKIE)?.value, sessionId))) {
+      const to = req.nextUrl.clone();
+      to.pathname = "/login/location";
+      to.search = `?next=${encodeURIComponent(path + req.nextUrl.search)}`;
+      return redirect(to);
+    }
   }
   // Signed-in users skip the login page — EXCEPT when the app sent them there because their
   // account has no employee profile (?e=…). Redirecting those back to /dashboard caused a loop.
