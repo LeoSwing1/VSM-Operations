@@ -1368,6 +1368,31 @@ select unarchive_chat_channel(:'dmc');
 select t_ok((select count(*) from chat_channels where id = :'dmc') = 1, 'restoring brings the chat back');
 reset role;
 
+-- 0046: daily-update alerts and dates; other active sessions
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+insert into daily_updates(org_id, employee_id, work_date, completed, blockers) values (:'org', :'e_a', ist_today(), 'Finished the client landing page', 'Waiting for logo files');
+select t_denied(format($$insert into daily_updates(org_id, employee_id, work_date, completed) values (%L, %L, ist_today() + 1, 'Future work')$$, :'org', :'e_a'), 'no updates for a future date');
+select t_denied(format($$insert into daily_updates(org_id, employee_id, work_date, completed) values (%L, %L, ist_today() - 8, 'Too old')$$, :'org', :'e_a'), 'updates only for the last 7 days');
+insert into daily_updates(org_id, employee_id, work_date, completed) values (:'org', :'e_a', ist_today() - 3, 'Back-filled a missed day');
+select t_ok((select count(*) from daily_updates where employee_id = :'e_a' and work_date = ist_today() - 3) = 1, 'an update can be added for an earlier day this week');
+reset role;
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_m' and title like 'Daily update from Aman A%' and body like 'Blocker:%'), 'the manager is notified when an update is submitted (blockers first)');
+select t_ok((select count(*) from notifications where recipient_id = :'e_a' and title like 'Daily update from%') = 0, 'the author is not notified about their own update');
+select set_config('request.jwt.claim.sub', :'M', false); set role authenticated;
+update daily_updates set manager_comment = 'Ping the client for the logo', reviewed_by = :'e_m', reviewed_at = now() where employee_id = :'e_a' and work_date = ist_today();
+reset role;
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_a' and title like 'Feedback on your daily update%'), 'the author is notified about manager feedback');
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_none(format($$update daily_updates set completed = 'changed after review' where employee_id = %L and work_date = ist_today() returning 1$$, :'e_a'), 'a reviewed update is locked');
+reset role;
+-- other active sign-ins
+create table if not exists auth.sessions (id uuid primary key, user_id uuid, not_after timestamptz, refreshed_at timestamp, updated_at timestamptz, created_at timestamptz default now());
+insert into auth.sessions(id, user_id, updated_at) values ('00000000-0000-0000-0000-0000000000a1', :'A', now()), ('00000000-0000-0000-0000-0000000000a2', :'A', now()), ('00000000-0000-0000-0000-0000000000a3', :'A', now() - interval '3 days');
+select t_ok(auth_other_sessions(:'A', '00000000-0000-0000-0000-0000000000a1') = 1, 'counts other sign-ins active in the last 2 hours (not stale ones)');
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_denied(format($$select auth_other_sessions(%L, null)$$, :'B'), 'the app user cannot look up anyone''s sessions');
+reset role;
+
 -- Smoke: every public table is readable (subject to RLS) by every persona without policy errors.
 create or replace function t_sweep(label text) returns void language plpgsql as $$
 declare t record; n int;

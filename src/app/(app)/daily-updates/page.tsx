@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { requireContext, canAny } from "@/lib/auth";
 import { supabaseServer } from "@/lib/supabase/server";
-import { Card, Empty, Field, Flash, PageHeader } from "@/components/ui";
+import { Card, Empty, Flash, PageHeader } from "@/components/ui";
 import { fmtDate, localDate } from "@/lib/engines/time";
 import { commentUpdate, submitUpdate } from "./actions";
+import { DailyUpdateForm } from "./update-form";
+import { summariseDayEvents } from "@/lib/engines/attendance";
 
 export const metadata = { title: "Daily updates" };
 
@@ -60,13 +62,31 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
     );
   }
 
-  const { data: mine } = await sb
-    .from("daily_updates")
-    .select("*")
-    .eq("employee_id", ctx.employee_id)
-    .order("work_date", { ascending: false })
-    .limit(30);
-  const t = mine?.find((u) => u.work_date === today);
+  // Which day is being written: ?date= (today or the last 7 days), else today.
+  const shift = (iso: string, d: number) => {
+    const x = new Date(iso + "T00:00:00Z");
+    x.setUTCDate(x.getUTCDate() + d);
+    return x.toISOString().slice(0, 10);
+  };
+  const earliest = shift(today, -7);
+  const date = sp.date && /^\d{4}-\d{2}-\d{2}$/.test(sp.date) && sp.date <= today && sp.date >= earliest ? sp.date : today;
+  // That day's attendance, to suggest the hours.
+  const dayStart = new Date(`${date}T00:00:00+05:30`).toISOString();
+  const dayEnd = new Date(new Date(`${date}T00:00:00+05:30`).getTime() + 86_400_000).toISOString();
+  const [{ data: mine }, { data: punches }] = await Promise.all([
+    sb.from("daily_updates").select("*").eq("employee_id", ctx.employee_id).order("work_date", { ascending: false }).limit(30),
+    sb
+      .from("attendance_events")
+      .select("event_type, occurred_at")
+      .eq("employee_id", ctx.employee_id)
+      .gte("occurred_at", dayStart)
+      .lt("occurred_at", dayEnd),
+  ]);
+  const worked = punches?.length
+    ? summariseDayEvents(punches as never, date === today ? new Date().toISOString() : undefined).workedMinutes
+    : 0;
+  const hoursFromAttendance = worked > 0 ? String(Math.round((worked / 60) * 4) / 4) : null;
+  const t = mine?.find((u) => u.work_date === date);
   return (
     <>
       <PageHeader eyebrow="Work" title="Daily update">
@@ -77,49 +97,49 @@ export default async function DailyUpdates({ searchParams }: { searchParams: Pro
         )}
       </PageHeader>
       <Flash sp={sp} />
-      <Card title={`Today · ${fmtDate(today)}`}>
+      <Card title={date === today ? `Today · ${fmtDate(today)}` : fmtDate(date)}>
         {t?.reviewed_by ? (
-          <p className="text-sm text-muted">Today&apos;s update has been reviewed and is locked.</p>
+          <div className="space-y-3 text-sm">
+            <p className="text-muted">This update has been reviewed by your manager and is locked.</p>
+            <p className="whitespace-pre-wrap">{t.completed}</p>
+            {t.manager_comment && <p className="text-xs text-volt">Manager: {t.manager_comment}</p>}
+            <Link href="/daily-updates" className="btn-ghost inline-flex">
+              Back to today
+            </Link>
+          </div>
         ) : (
-          <form action={submitUpdate} className="grid gap-3 md:grid-cols-2">
-            <Field label="Completed today">
-              <textarea name="completed" rows={4} required minLength={5} defaultValue={t?.completed} className="input" />
-            </Field>
-            <Field label="Work in progress">
-              <textarea name="in_progress" rows={4} defaultValue={t?.in_progress ?? ""} className="input" />
-            </Field>
-            <Field label="Blockers">
-              <textarea name="blockers" rows={2} defaultValue={t?.blockers ?? ""} className="input" />
-            </Field>
-            <Field label="Tomorrow's priorities">
-              <textarea name="tomorrow" rows={2} defaultValue={t?.tomorrow ?? ""} className="input" />
-            </Field>
-            <Field label="Hours spent">
-              <input
-                type="number"
-                name="hours"
-                step="0.25"
-                min="0"
-                max="24"
-                defaultValue={t?.minutes_spent ? t.minutes_spent / 60 : ""}
-                className="input"
-              />
-            </Field>
-            <div className="flex items-end">
-              <button className="btn-primary">{t ? "Update" : "Submit"}</button>
-            </div>
-          </form>
+          <DailyUpdateForm
+            key={date}
+            action={submitUpdate}
+            date={date}
+            minDate={earliest}
+            maxDate={today}
+            exists={!!t}
+            hoursFromAttendance={hoursFromAttendance}
+            initial={{
+              completed: t?.completed ?? "",
+              in_progress: t?.in_progress ?? "",
+              blockers: t?.blockers ?? "",
+              tomorrow: t?.tomorrow ?? "",
+              hours: t?.minutes_spent ? String(t.minutes_spent / 60) : "",
+            }}
+          />
         )}
       </Card>
       <h2 className="eyebrow mb-3 mt-8">History</h2>
-      {!(mine ?? []).filter((u) => u.work_date !== today).length ? (
+      {!(mine ?? []).filter((u) => u.work_date !== date).length ? (
         <Empty title="No previous updates" />
       ) : (
         <div className="space-y-3">
           {mine!
-            .filter((u) => u.work_date !== today)
+            .filter((u) => u.work_date !== date)
             .map((u) => (
               <Card key={u.id} title={fmtDate(u.work_date)}>
+                {u.work_date >= earliest && !u.reviewed_by && (
+                  <Link href={`/daily-updates?date=${u.work_date}`} className="float-right text-xs text-volt hover:underline">
+                    Edit
+                  </Link>
+                )}
                 <p className="whitespace-pre-wrap text-sm">{u.completed}</p>
                 {u.manager_comment && <p className="mt-2 text-xs text-volt">Manager: {u.manager_comment}</p>}
               </Card>

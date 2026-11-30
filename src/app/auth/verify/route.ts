@@ -41,6 +41,7 @@ export async function POST(req: NextRequest) {
     // The link is spent but they are signed in now: let them pick another password on the normal page.
     return go(req, msg("/login/reset", "err", passwordUpdateMessage(upd as never)));
   }
+  await sb.auth.refreshSession(); // fresh token without the old "must change password" mark
   await sb.auth.signOut({ scope: "others" }); // a password change ends sessions on other devices
   return go(req, msg("/dashboard", "ok", "Password saved — you're signed in."));
 }

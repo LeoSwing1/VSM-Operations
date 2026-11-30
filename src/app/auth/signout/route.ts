@@ -8,5 +8,7 @@ export async function POST(req: NextRequest) {
   const { data } = await sb.auth.getUser();
   if (data.user?.email) await logAuthEvent("auth.sign_out", data.user.email, clientIp(req));
   await sb.auth.signOut({ scope: "local" });
-  return NextResponse.redirect(new URL("/login", req.url), { status: 303 });
+  const res = NextResponse.redirect(new URL("/login", req.url), { status: 303 });
+  res.cookies.set("vsm_other_sessions", "", { path: "/", maxAge: 0 });
+  return res;
 }

@@ -87,7 +87,13 @@ export function ProfileMenu(p: ProfileMenuProps) {
               </Link>
             ))}
           </nav>
-          <form action="/auth/signout" method="post" className="border-t border-line p-2">
+          <form action="/auth/sessions" method="post" className="border-t border-line px-2 pt-2">
+            <input type="hidden" name="action" value="all" />
+            <button className="w-full rounded-lg px-3 py-2 text-left text-sm text-muted hover:bg-ink/[0.05] hover:text-ink">
+              Sign out of all devices
+            </button>
+          </form>
+          <form action="/auth/signout" method="post" className="p-2">
             <button role="menuitem" className="w-full rounded-lg px-3 py-2 text-left text-sm text-danger hover:bg-danger/10">
               Sign out
             </button>

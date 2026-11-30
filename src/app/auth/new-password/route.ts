@@ -17,6 +17,8 @@ export async function POST(req: NextRequest) {
     console.warn("[auth/new-password]", error.code ?? error.name, error.message);
     return go(req, msg(back, "err", passwordUpdateMessage(error as never)));
   }
+  // The current token was issued before the change and still says "must change password": get a fresh one now.
+  await sb.auth.refreshSession();
   await sb.auth.signOut({ scope: "others" }); // revoke other sessions after a password change
   return go(req, msg("/dashboard", "ok", "Password updated."));
 }

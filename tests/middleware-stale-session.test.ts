@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const state: { user: unknown; claims: unknown; signedOut: boolean } = { user: null, claims: null, signedOut: false };
+const state: { user: unknown; claims: unknown; signedOut: boolean; refreshed: boolean } = {
+  user: null,
+  claims: null,
+  signedOut: false,
+  refreshed: false,
+};
 vi.mock("@supabase/ssr", () => ({
   createServerClient: (
     _u: string,
@@ -11,6 +16,10 @@ vi.mock("@supabase/ssr", () => ({
     auth: {
       getUser: async () => ({ data: { user: state.user } }),
       getClaims: async () => ({ data: state.claims ? { claims: state.claims } : null }),
+      refreshSession: async () => {
+        state.refreshed = true;
+        return { data: {}, error: null };
+      },
       signOut: async () => {
         state.signedOut = true;
         opts.cookies.setAll([{ name: "sb-x-auth-token", value: "", options: { maxAge: 0 } }]);
@@ -23,6 +32,7 @@ afterEach(() => {
   state.user = null;
   state.claims = null;
   state.signedOut = false;
+  state.refreshed = false;
   vi.unstubAllEnvs();
 });
 
@@ -58,5 +68,36 @@ describe("a stale login cookie (session ended on the server)", () => {
     expect(res.headers.get("location")).toMatch(/\/login\/reset\?forced=1/);
     const res2 = await run("/login/reset?forced=1");
     expect(res2.headers.get("location")).toBeNull();
+  });
+});
+
+describe("after choosing a new password (token still carries the old mark)", () => {
+  it("does not loop back to choose-your-password", async () => {
+    state.claims = { sub: "kevin", user_metadata: { must_change_password: true } }; // old token
+    state.user = { id: "kevin", user_metadata: { must_change_password: false } }; // Supabase: already changed
+    const res = await run("/dashboard");
+    expect(res.headers.get("location")).toBeNull();
+    expect(state.refreshed).toBe(true); // fresh token so the check stops firing
+  });
+  it("leaves the password page for the dashboard once it's done", async () => {
+    state.user = { id: "kevin", user_metadata: { must_change_password: false } };
+    const res = await run("/login/reset?forced=1");
+    expect(res.headers.get("location")).toMatch(/\/dashboard$/);
+  });
+});
+
+describe("one session at a time", () => {
+  it("holds a new sign-in on the 'signed in somewhere else' page until they choose", async () => {
+    state.claims = { sub: "kevin" };
+    const res = await run("/dashboard", "sb-x-auth-token=ok; vsm_other_sessions=1");
+    expect(res.headers.get("location")).toMatch(/\/login\/sessions$/);
+    state.user = { id: "kevin", user_metadata: {} };
+    const page = await run("/login/sessions", "sb-x-auth-token=ok; vsm_other_sessions=1");
+    expect(page.headers.get("location")).toBeNull();
+  });
+  it("without the flag, nothing changes", async () => {
+    state.claims = { sub: "kevin" };
+    const res = await run("/dashboard", "sb-x-auth-token=ok");
+    expect(res.headers.get("location")).toBeNull();
   });
 });

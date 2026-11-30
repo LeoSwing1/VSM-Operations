@@ -65,13 +65,36 @@ export async function middleware(req: NextRequest) {
     to.search = path === "/" ? "" : `?next=${encodeURIComponent(path)}`;
     return redirect(to);
   }
+  if (user && path === "/login/reset" && req.nextUrl.searchParams.get("forced") === "1" && !user.user_metadata?.must_change_password) {
+    const to = req.nextUrl.clone();
+    to.pathname = "/dashboard";
+    to.search = "";
+    return redirect(to);
+  }
   if (!user && path === "/login/reset") {
     const to = req.nextUrl.clone();
     to.pathname = "/login";
     to.search = `?err=${encodeURIComponent("Please sign in — use the temporary password from your email, or “Forgot password” for a reset link.")}`;
     return redirect(to);
   }
+  // Signed in while open elsewhere: stay on the "signed in somewhere else" page until they choose.
+  if (user && req.cookies.get("vsm_other_sessions")?.value && !/^\/(login\/sessions|auth\/|_next\/)/.test(path)) {
+    if (path.startsWith("/api/")) return NextResponse.json({ error: "other_sessions_open" }, { status: 409 });
+    const to = req.nextUrl.clone();
+    to.pathname = "/login/sessions";
+    to.search = "";
+    return redirect(to);
+  }
   // An admin set a temporary password → the employee must choose their own before doing anything else.
+  if (user?.user_metadata?.must_change_password && !/^\/(login\/|auth\/|_next\/)/.test(path) && path !== "/login") {
+    // A token can be older than the password change. Ask Supabase (rare: only while the mark is in the token);
+    // if the password was already changed, refresh the token so this check stops firing.
+    const { data } = await supabase.auth.getUser();
+    if (data.user && !data.user.user_metadata?.must_change_password) {
+      await supabase.auth.refreshSession();
+      user = { id: data.user.id, user_metadata: data.user.user_metadata ?? {} };
+    }
+  }
   if (user?.user_metadata?.must_change_password && !/^\/(login\/reset|auth\/|api\/|_next\/)/.test(path)) {
     if (path.startsWith("/api/")) return NextResponse.json({ error: "password_change_required" }, { status: 403 });
     const to = req.nextUrl.clone();

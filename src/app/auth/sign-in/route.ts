@@ -4,6 +4,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { go, msg, sameOrigin } from "@/lib/auth-forms";
 import { allow, clientIp } from "@/lib/rate-limit";
 import { logAuthEvent } from "@/lib/auth-audit";
+import { OTHER_SESSIONS_COOKIE, otherActiveSessions } from "@/lib/session-check";
 
 const Creds = z.object({ email: z.string().trim().toLowerCase().email(), password: z.string().trim().min(8).max(200) }); // passwords can't start/end with a space; trims copy-paste
 
@@ -20,7 +21,7 @@ export async function POST(req: NextRequest) {
     return go(req, msg("/login", "err", "Too many sign-in attempts. Wait 15 minutes, or reset your password."));
   try {
     const sb = await supabaseServer();
-    const { error } = await sb.auth.signInWithPassword(parsed.data);
+    const { data: signedIn, error } = await sb.auth.signInWithPassword(parsed.data);
     await logAuthEvent(
       error ? "auth.sign_in_failed" : "auth.sign_in",
       parsed.data.email,
@@ -41,6 +42,19 @@ export async function POST(req: NextRequest) {
               : "Incorrect email or password. If HR sent you several emails, use the password from the newest one.",
         ),
       );
+    // Already open on another device or browser? Ask them to close it first (one session at a time).
+    const others = await otherActiveSessions(signedIn.user!.id, signedIn.session?.access_token);
+    if (others > 0) {
+      const res = go(req, "/login/sessions");
+      res.cookies.set(OTHER_SESSIONS_COOKIE, String(others), {
+        path: "/",
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        maxAge: 900,
+      });
+      return res;
+    }
   } catch {
     return go(req, msg("/login", "err", "Can't reach the sign-in service right now. Check your internet, or open Test connection."));
   }
