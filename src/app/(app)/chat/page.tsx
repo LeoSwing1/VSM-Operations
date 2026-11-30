@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requirePerm } from "@/lib/auth";
 import { supabaseServer } from "@/lib/supabase/server";
 import { Badge, Empty, Field, Flash, PageHeader } from "@/components/ui";
+import { chatTime, previewLine, type InboxItem } from "@/lib/engines/chat-inbox";
 import { createChatChannel, createDepartmentChannel, createPublicChannel, joinChatChannel, openDirectChat } from "./actions";
 
 export const metadata = { title: "Team communication" };
@@ -27,12 +28,17 @@ export default async function ChatHome({ searchParams }: { searchParams: Promise
     sb.from("departments").select("id,name").order("name"),
     sb.rpc("my_archived_chats"),
   ]);
+  // Newest message first, with preview + unread (falls back to the old order if the database isn't updated yet).
+  const { data: inboxData } = await sb.rpc("my_chat_inbox", { p_limit: 200 });
+  const inbox = new Map(((inboxData ?? []) as InboxItem[]).map((r, i) => [r.channel_id, { ...r, rank: i }]));
   const mine = new Set((memberships ?? []).map((m: any) => m.channel_id));
   const directIds = (channels ?? []).filter((c: any) => c.channel_type === "DIRECT").map((c: any) => c.id);
   const { data: directMembers } = directIds.length
     ? await sb.from("chat_channel_members").select("channel_id,employee_id").in("channel_id", directIds)
     : { data: [] };
-  const joined = (channels ?? []).filter((c: any) => mine.has(c.id)),
+  const joined = (channels ?? [])
+      .filter((c: any) => mine.has(c.id))
+      .sort((a: any, b: any) => (inbox.get(a.id)?.rank ?? 1e6) - (inbox.get(b.id)?.rank ?? 1e6)),
     discover = (channels ?? []).filter((c: any) => !mine.has(c.id) && (c.channel_type === "PUBLIC" || c.channel_type === "DEPARTMENT"));
   const directName = (channelId: string) => {
     const other = (directMembers ?? []).find((m: any) => m.channel_id === channelId && m.employee_id !== ctx.employee_id);
@@ -83,12 +89,23 @@ export default async function ChatHome({ searchParams }: { searchParams: Promise
                         : "#"}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold group-hover:text-volt">{name}</span>
-                      <span className="mt-1 block truncate text-xs text-muted">
-                        {c.description || channelHint[c.channel_type] || "Workspace conversation"}
+                      <span className={`block truncate text-sm group-hover:text-volt ${inbox.get(c.id)?.unread ? "font-bold" : "font-semibold"}`}>
+                        {name}
+                      </span>
+                      <span className={`mt-1 block truncate text-xs ${inbox.get(c.id)?.unread ? "text-ink" : "text-muted"}`}>
+                        {inbox.get(c.id)?.last_body
+                          ? previewLine(inbox.get(c.id)!)
+                          : c.description || channelHint[c.channel_type] || "Workspace conversation"}
                       </span>
                     </span>
-                    <span className="text-[10px] text-muted">{c.channel_type.replace("_", " ")}</span>
+                    <span className="flex shrink-0 flex-col items-end gap-1">
+                      <span className={`text-[10px] ${inbox.get(c.id)?.unread ? "text-volt" : "text-muted"}`}>
+                        {chatTime(inbox.get(c.id)?.last_message_at ?? null, new Date(), ctx.timezone) || c.channel_type.replace("_", " ")}
+                      </span>
+                      {(inbox.get(c.id)?.unread ?? 0) > 0 && (
+                        <span className="rounded-full bg-volt px-1.5 text-[10px] font-bold text-black">{inbox.get(c.id)!.unread}</span>
+                      )}
+                    </span>
                     <span className="text-muted transition group-hover:translate-x-0.5">→</span>
                   </Link>
                 );

@@ -1522,6 +1522,16 @@ select t_denied($$update task_policy set require_update_to_clock_out = false$$, 
 reset role;
 update task_policy set require_update_to_clock_out = false, require_task_status = false where org_id = :'org';
 
+-- 0049: chat inbox newest first
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_ok((select channel_id from my_chat_inbox(50) limit 1) = :'qa_chan', 'chat inbox: the conversation with the newest message comes first');
+select t_ok((select last_body like '✅ Manoj Manager approved%' from my_chat_inbox(50) where channel_id = :'qa_chan'), 'chat inbox: shows the latest message');
+select t_ok((select unread >= 1 from my_chat_inbox(50) where channel_id = :'qa_chan'), 'chat inbox: counts unread messages');
+reset role;
+select set_config('request.jwt.claim.sub', :'X', false); set role authenticated;
+select t_ok(not exists (select 1 from my_chat_inbox(50) where channel_id = :'qa_chan'), 'chat inbox: other organisations see nothing');
+reset role;
+
 -- Smoke: every public table is readable (subject to RLS) by every persona without policy errors.
 create or replace function t_sweep(label text) returns void language plpgsql as $$
 declare t record; n int;

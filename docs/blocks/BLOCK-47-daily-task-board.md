@@ -19,3 +19,10 @@
 - Pages: `/tasks/team` (Team work), daily update form lists every open task with a status; board shows week work,
   acknowledgement and each person's update; clock-out refusal links to the daily update.
 - Verified: vitest 238, DB suite 561 (normal + strict grants), catch_up applied twice on the simulated live DB, tsc, next build.
+
+# Block 49 — Floating chat, newest first
+
+- Migration `0049_chat_inbox_latest.sql`: `my_chat_inbox()` — your conversations ordered by latest message, with preview and unread.
+- `/api/chat/inbox`; `src/components/chat/floating-chat.tsx` (bottom-right on every page except /chat; unread badge; pop + fading rings
+  for 7 s when a message arrives, soft ring while unread; panel with newest chats on top). Chat list page sorted newest first with previews.
+- Verified: vitest 242, DB suite 565 (normal + strict), catch_up applied twice on the simulated live DB, tsc, next build.

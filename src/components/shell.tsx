@@ -10,6 +10,7 @@ import Link from "next/link";
 import { can, canAny, ROLE_LABEL, type Ctx } from "@/lib/auth";
 import { NavLinks, ThemeToggle, MobileMenu } from "./shell-client";
 import { NotificationSound, SoundToggle } from "./notifications/sound";
+import { FloatingChat } from "./chat/floating-chat";
 
 export interface NavItem {
   href: string;
@@ -175,6 +176,7 @@ export function Shell({ ctx, unread, today, children }: { ctx: Ctx; unread: numb
           <ThemeToggle compact />
           <SoundToggle />
           <NotificationSound employeeId={ctx.employee_id} />
+          {canAny(ctx, ["communication.view", "communication.send"]) && <FloatingChat employeeId={ctx.employee_id} timezone={ctx.timezone} />}
           <ProfileMenu
             id={ctx.employee_id}
             name={ctx.full_name}
