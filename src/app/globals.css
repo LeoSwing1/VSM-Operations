@@ -116,3 +116,16 @@ body { font-family: 'Inter Tight', ui-sans-serif, system-ui, sans-serif; font-fe
 .chat-pop { animation: chat-pop .6s ease-out; }
 .chat-panel-in { animation: chat-panel-in .18s ease-out; }
 @media (prefers-reduced-motion: reduce) { .chat-ring, .chat-pop, .chat-panel-in { animation: none !important; } }
+
+/* Clock card: lays itself out by ITS OWN width (container query), so it never spills out of a narrow column. */
+.punch-card { container-type: inline-size; }
+.punch-layout { display: flex; flex-direction: column; gap: 1.5rem; }
+.punch-ring { width: 10rem; height: 10rem; }
+.punch-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.punch-solo { grid-column: 1 / -1; }
+@container (min-width: 34rem) {
+  .punch-card:not(.punch-stacked) .punch-layout { flex-direction: row; align-items: center; }
+  .punch-card:not(.punch-stacked) .punch-ring { width: 11rem; height: 11rem; }
+  .punch-card:not(.punch-stacked) .punch-actions { display: flex; flex-wrap: wrap; }
+  .punch-card:not(.punch-stacked) .punch-solo { grid-column: auto; }
+}

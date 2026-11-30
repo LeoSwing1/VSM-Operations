@@ -25,7 +25,7 @@ export function PunchCard({
   events: AttendanceEvent[];
   tz: string;
   targetMinutes?: number;
-  /** Narrow places (dashboard column): ring on top, details and buttons underneath — never side by side. */
+  /** Force the stacked layout (otherwise the card picks it from its own width). */
   stacked?: boolean;
 }) {
   const router = useRouter();
@@ -120,10 +120,8 @@ export function PunchCard({
   };
 
   return (
-    <section
-      className={clsx("card flex min-w-0 flex-col gap-6 overflow-hidden p-6 rise", stacked ? "items-stretch" : "sm:flex-row sm:items-center")}
-      aria-live="polite"
-    >
+    <section className={clsx("punch-card card min-w-0 overflow-hidden p-6 rise", stacked && "punch-stacked")} aria-live="polite">
+      <div className="punch-layout">
       {selfieFor && (
         <SelfieCapture
           required={req?.selfie === "REQUIRED"}
@@ -135,7 +133,7 @@ export function PunchCard({
           }}
         />
       )}
-      <div className={clsx("relative mx-auto shrink-0", stacked ? "h-40 w-40" : "h-44 w-44")}>
+      <div className="punch-ring relative mx-auto shrink-0">
         <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90" aria-hidden>
           <circle cx="80" cy="80" r={R} fill="none" strokeWidth="10" className="stroke-line" />
           <circle
@@ -176,15 +174,15 @@ export function PunchCard({
           In {fmt(first)} · Break {hms(c.breakMs).slice(0, 5)}
           {c.state === "BREAK" && <span className="ml-2 font-mono text-ember">break running</span>}
         </p>
-        <div className={clsx("mt-5 gap-2", stacked ? "grid grid-cols-2" : "flex flex-wrap")}>
+        <div className="punch-actions mt-5">
           {actions.map((a, i) => (
             <button
               key={a}
               disabled={pending}
               className={clsx(
                 i === 0 && a !== "BREAK_START" ? "btn-primary" : "btn-ghost",
-                "min-h-12 min-w-0 touch-manipulation px-3",
-                stacked ? (actions.length === 1 ? "col-span-2" : "") : "flex-1 sm:flex-none",
+                "min-h-12 min-w-0 touch-manipulation whitespace-nowrap px-3",
+                actions.length === 1 && "punch-solo",
               )}
               onClick={() => click(a)}
             >
@@ -209,6 +207,7 @@ export function PunchCard({
             Write today&apos;s daily update
           </Link>
         )}
+      </div>
       </div>
     </section>
   );
