@@ -40,3 +40,12 @@
 - Email `auth.sign_in` / `auth.sign_in_admin` with a signed map image `/api/public/map` (OpenStreetMap tiles + pin, sharp).
 - `/settings/sign-ins`: everyone sees their own; audit.view sees all with map thumbnails; settings.manage edits the rules.
 - Verified: vitest 253, DB suite 578 (normal + strict), catch_up applied twice on the simulated live DB, tsc, next build.
+
+# Block 51 — Team today (clickable dashboard)
+
+- `src/lib/engines/roster.ts` (pure, tested) + `src/lib/data/roster.ts`: who's working / on break / clocked out / not in yet / absent /
+  on leave / off, late minutes, early leave, outside-office, flags, daily update, today's tasks — scoped by row-level security
+  (your team; everyone for HR/admin). Dashboard cards and `/attendance/today` share it.
+- Dashboard "Organisation / My team today": 6 clickable cards → `/attendance/today?filter=…`.
+- `/attendance/today`: date + team filters, 8 clickable filter tiles, per-person rows with nudges (clock in / late / clock out /
+  daily update), Message (direct chat) and Call. Migration `0051_team_today_nudges.sql`: `nudge_teammate()` (team-scoped, once a day).

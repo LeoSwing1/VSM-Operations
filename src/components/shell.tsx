@@ -22,6 +22,12 @@ export function navFor(ctx: Ctx): NavItem[] {
   const items: (NavItem & { show: boolean })[] = [
     { href: "/dashboard", label: "Dashboard", group: "Work", show: true },
     { href: "/attendance", label: "Attendance & clocking", group: "Work", show: true },
+    {
+      href: "/attendance/today",
+      label: "Team today",
+      group: "Work",
+      show: canAny(ctx, ["people.view_all", "people.view_team", "attendance.view_all", "attendance.view_team"]),
+    },
     { href: "/time", label: "Timesheets", group: "Work", show: true },
     { href: "/quality", label: "Quality", group: "Delivery", show: true },
     { href: "/teams", label: "Teams & groups", group: "Organisation", show: true },

@@ -1557,6 +1557,21 @@ select t_ok((select email_admins from login_policy where org_id = :'org'), 'the 
 update login_policy set email_admins = false where org_id = :'org';
 select t_ok(login_requires_location(:'A'), 'location is required by default');
 
+-- 0051: nudges from Team today
+select set_config('request.jwt.claim.sub', :'M', false); set role authenticated;
+select t_ok(nudge_teammate(:'e_a', 'CLOCK_IN'), 'a team lead can nudge someone in their team');
+select t_ok(not nudge_teammate(:'e_a', 'CLOCK_IN'), 'the same nudge is sent once a day');
+select t_denied(format($$select nudge_teammate(%L, 'CLOCK_IN')$$, :'e_b'), 'a team lead cannot nudge another team''s member');
+select t_denied(format($$select nudge_teammate(%L, 'HACK')$$, :'e_a'), 'unknown nudge kinds are refused');
+reset role;
+select t_ok(exists (select 1 from notifications where recipient_id = :'e_a' and title = 'Please clock in' and body like 'Manoj Manager noticed%'), 'the person gets the nudge');
+select set_config('request.jwt.claim.sub', :'A', false); set role authenticated;
+select t_denied(format($$select nudge_teammate(%L, 'CLOCK_IN')$$, :'e_b'), 'employees cannot nudge colleagues');
+reset role;
+select set_config('request.jwt.claim.sub', :'H', false); set role authenticated;
+select t_ok(nudge_teammate(:'e_b', 'DAILY_UPDATE'), 'HR can nudge anyone');
+reset role;
+
 -- Smoke: every public table is readable (subject to RLS) by every persona without policy errors.
 create or replace function t_sweep(label text) returns void language plpgsql as $$
 declare t record; n int;

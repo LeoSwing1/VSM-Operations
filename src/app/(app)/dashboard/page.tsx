@@ -4,9 +4,11 @@ import Link from "next/link";
 import { requireContext, can, canAny } from "@/lib/auth";
 import { supabaseServer } from "@/lib/supabase/server";
 import { Badge, Card, Empty, Flash, PageHeader, Stat, inr } from "@/components/ui";
-import { localDate, localMinutes, timeToMinutes, zonedInstant, fmtDateTime, monthBounds } from "@/lib/engines/time";
+import { localDate, zonedInstant, fmtDateTime, monthBounds } from "@/lib/engines/time";
 import { computeForEmployee } from "@/lib/data/performance";
 import { PunchCard } from "../attendance/punch-card";
+import { loadRoster } from "@/lib/data/roster";
+import { rosterCounts } from "@/lib/engines/roster";
 
 export const metadata = { title: "Dashboard" };
 
@@ -16,14 +18,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const sb = await supabaseServer();
   const tz = ctx.timezone;
   const today = localDate(new Date(), tz);
-  const dayStart = zonedInstant(today, "00:00", tz).toISOString();
   const nowIso = new Date().toISOString();
   const { start: mStart, end: mEnd } = monthBounds(today);
 
   const isPeople = canAny(ctx, ["people.view_all", "people.view_team"]);
   const isApprover = canAny(ctx, ["attendance.approve", "leave.approve", "tasks.review", "attendance.manage", "leave.manage"]);
 
-  const [myTasks, myOverdue, myEvents, perf, team, todayEvents, pendingCorr, pendingLeave, pendingReview, projects, leads, run, activity] =
+  const [myTasks, myOverdue, myEvents, perf, roster, pendingCorr, pendingLeave, pendingReview, projects, leads, run, activity] =
     await Promise.all([
       sb
         .from("tasks")
@@ -38,17 +39,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         .lt("deadline", nowIso),
       myToday(sb).then((data) => ({ data })),
       computeForEmployee(sb, ctx.employee_id, mStart, mEnd, tz),
-      isPeople
-        ? sb.from("employees").select("id, status, shift:shifts(start_time, grace_minutes, weekly_offs)").neq("id", ctx.employee_id)
-        : Promise.resolve({ data: null }),
-      isPeople
-        ? sb
-            .from("attendance_events")
-            .select("employee_id, event_type, occurred_at")
-            .gte("occurred_at", dayStart)
-            .eq("event_type", "CLOCK_IN")
-            .order("occurred_at")
-        : Promise.resolve({ data: null }),
+      isPeople ? loadRoster(sb, { day: today, tz, me: ctx.employee_id, withWork: true }) : Promise.resolve(null),
       isApprover
         ? sb
             .from("attendance_corrections")
@@ -84,28 +75,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         : Promise.resolve({ data: null }),
     ]);
 
-  // Team attendance today
-  let teamStats: { total: number; active: number; present: number; late: number } | null = null;
-  if (team.data) {
-    const { data: datedSchedules } = await sb
-      .from("schedule_assignments")
-      .select("employee_id,effective_from,effective_to,shift:shifts(start_time,grace_minutes,weekly_offs)")
-      .lte("effective_from", today)
-      .or(`effective_to.is.null,effective_to.gte.${today}`);
-    const scheduleByEmployee = new Map(
-      (datedSchedules ?? []).map((a: any) => [a.employee_id, Array.isArray(a.shift) ? a.shift[0] : a.shift]),
-    );
-    const firstIn = new Map<string, string>();
-    for (const e of todayEvents.data ?? []) if (!firstIn.has(e.employee_id)) firstIn.set(e.employee_id, e.occurred_at);
-    const active = team.data.filter((e: any) => e.status !== "EXITED");
-    let late = 0;
-    for (const e of active as any[]) {
-      const t = firstIn.get(e.id);
-      const sh = scheduleByEmployee.get(e.id) ?? (Array.isArray(e.shift) ? e.shift[0] : e.shift);
-      if (t && sh && localMinutes(t, tz) > timeToMinutes(sh.start_time) + sh.grace_minutes) late++;
-    }
-    teamStats = { total: team.data.length, active: active.length, present: active.filter((e: any) => firstIn.has(e.id)).length, late };
-  }
+  const teamStats = roster ? rosterCounts(roster) : null;
 
   let runTotal: number | null = null;
   if (run.data) {
@@ -201,16 +171,37 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       {teamStats && (
         <>
           <h2 className="eyebrow mb-3 mt-10">{can(ctx, "people.view_all") ? "Organisation today" : "My team today"}</h2>
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-            <Stat label="People" value={teamStats.total} href="/people" />
-            <Stat label="Active" value={teamStats.active} />
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+            <Stat label="People" value={teamStats.people} hint={`${teamStats.expected} expected today`} href="/attendance/today" />
             <Stat
-              label="Clocked in today"
-              value={teamStats.present}
-              hint={`${teamStats.active - teamStats.present} not yet`}
+              label="Clocked in"
+              value={`${teamStats.in}/${teamStats.expected}`}
+              hint={`${teamStats.working} working now`}
               tone="signal"
+              href="/attendance/today?filter=in"
             />
-            <Stat label="Late arrivals" value={teamStats.late} tone={teamStats.late ? "ember" : undefined} />
+            <Stat
+              label="Late arrivals"
+              value={teamStats.late}
+              hint="tap to see who"
+              tone={teamStats.late ? "ember" : undefined}
+              href="/attendance/today?filter=late"
+            />
+            <Stat
+              label="Not in yet"
+              value={teamStats.notIn}
+              hint={`${teamStats.missing} past their start time`}
+              tone={teamStats.missing ? "danger" : undefined}
+              href="/attendance/today?filter=not_in"
+            />
+            <Stat label="On leave / off" value={teamStats.leave} hint={`${teamStats.break} on break now`} href="/attendance/today?filter=leave" />
+            <Stat
+              label="No daily update"
+              value={teamStats.noUpdate}
+              hint="came in, no update yet"
+              tone={teamStats.noUpdate ? "ember" : undefined}
+              href="/attendance/today?filter=no_update"
+            />
           </div>
         </>
       )}
