@@ -19,26 +19,34 @@ export async function loadRoster(
   const to = zonedInstant(day, "23:59", tz);
   to.setUTCSeconds(59, 999);
 
-  let peopleQ = sb
-    .from("employees")
-    .select(
-      "id, full_name, designation, phone, status, department:departments(name), manager:employees!manager_id(full_name), shift:shifts(start_time, end_time, grace_minutes, weekly_offs)",
-    )
-    .neq("status", "EXITED")
-    .neq("id", me)
-    .order("full_name");
+  // Explicit relationship names: departments also links back to employees (department head), so a bare
+  // "departments(...)" embed is ambiguous and the whole query fails.
+  const FULL =
+    "id, full_name, designation, phone, status, department:departments!department_id(name), manager:employees!manager_id(full_name), shift:shifts!shift_id(start_time, end_time, grace_minutes, weekly_offs)";
+  const BASIC = "id, full_name, designation, phone, status";
+  let teamIds: string[] | null = null;
   if (opts.team) {
     const { data: members } = await sb.from("org_team_members").select("employee_id").eq("team_id", opts.team);
-    peopleQ = peopleQ.in("id", (members ?? []).map((m) => m.employee_id as string).concat("00000000-0000-0000-0000-000000000000"));
+    teamIds = (members ?? []).map((m) => m.employee_id as string).concat("00000000-0000-0000-0000-000000000000");
   }
-  const { data: emps } = await peopleQ;
+  const peopleQuery = (cols: string) => {
+    let q = sb.from("employees").select(cols).neq("status", "EXITED").neq("id", me).order("full_name");
+    if (teamIds) q = q.in("id", teamIds);
+    return q;
+  };
+  let { data: emps, error: empError } = (await peopleQuery(FULL)) as unknown as { data: Record<string, unknown>[] | null; error: { message: string } | null };
+  if (empError) {
+    console.error("[roster] people query failed, using the basic one:", empError.message);
+    ({ data: emps, error: empError } = (await peopleQuery(BASIC)) as unknown as { data: Record<string, unknown>[] | null; error: { message: string } | null });
+    if (empError) console.error("[roster] basic people query failed:", empError.message);
+  }
   const ids = (emps ?? []).map((e) => e.id as string);
   if (!ids.length) return [];
 
-  const [{ data: sched }, { data: events }, { data: leaves }, { data: hol }, upd, tasks] = await Promise.all([
+  const [{ data: sched }, { data: events, error: evError }, { data: leaves }, { data: hol }, upd, tasks] = await Promise.all([
     sb
       .from("schedule_assignments")
-      .select("employee_id, shift:shifts(start_time, end_time, grace_minutes, weekly_offs)")
+      .select("employee_id, shift:shifts!shift_id(start_time, end_time, grace_minutes, weekly_offs)")
       .in("employee_id", ids)
       .lte("effective_from", day)
       .or(`effective_to.is.null,effective_to.gte.${day}`),
@@ -63,6 +71,7 @@ export async function loadRoster(
       : Promise.resolve({ data: null }),
   ]);
 
+  if (evError) console.error("[roster] attendance query failed:", evError.message);
   const dated = new Map((sched ?? []).map((s) => [s.employee_id as string, one(s.shift as RosterShift | RosterShift[])]));
   const people: RosterPerson[] = (emps ?? []).map((e) => ({
     id: e.id as string,
